@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import clientPromise from '@/lib/mongodb';
 import dbConnect from '@/lib/dbConnect';
-import { getContractManagementSettings } from '@/lib/db-helpers';
+import { getAllTeamFines, getContractManagementSettings } from '@/lib/db-helpers';
 import { getNormalizedContractsData } from '@/lib/normalized-contracts';
 import { calculateDraftOrderForLeague } from '@/utils/draftOrderCalculator';
 import { estimateDraftPositions, getTeamName as getDraftTeamName } from '@/utils/draftUtils';
+import { teamFinesListToMap } from '@/lib/team-fines';
 import {
   HOMEPAGE_PHASES,
   normalizeLeagueStatus,
@@ -845,7 +846,7 @@ export async function GET(request) {
       return NextResponse.json({ error: 'Unable to resolve leagueId' }, { status: 400 });
     }
 
-    const [leagueInfo, users, rosters, nflState, winnersBracket, contractSettingsResult, contractsResult, finesCsv, activeAuction, latestMockDraft, holdoutSummary] = await Promise.all([
+    const [leagueInfo, users, rosters, nflState, winnersBracket, contractSettingsResult, contractsResult, finesList, activeAuction, latestMockDraft, holdoutSummary] = await Promise.all([
       fetchJson(`https://api.sleeper.app/v1/league/${leagueId}`),
       fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/users`),
       fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/rosters`),
@@ -853,7 +854,7 @@ export async function GET(request) {
       fetchJsonSafe(`https://api.sleeper.app/v1/league/${leagueId}/winners_bracket`, []),
       getContractManagementSettings(),
       getNormalizedContractsData(),
-      fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv', { cache: 'no-store' }).then((response) => response.text()),
+      getAllTeamFines(),
       getActiveAuctionSummary(),
       getLatestMockDraft(),
       getHoldoutSummary(),
@@ -915,7 +916,7 @@ export async function GET(request) {
           : toNumber(row['Relative Year 4 Dead']),
       };
     });
-    const fines = parseFinesCsv(finesCsv);
+    const fines = teamFinesListToMap(finesList);
     const contractYearOverride = contractSettingsResult?.success ? parseYear(contractSettingsResult?.settings?.contractYearOverride) : null;
     const effectiveContractYear = contractYearOverride || parseYear(leagueInfo?.season) || parseYear(nflState?.season) || new Date().getFullYear();
     const [tradeSummary, highScore, draftOrderResult] = await Promise.all([

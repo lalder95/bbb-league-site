@@ -9,6 +9,7 @@ import { useSession } from 'next-auth/react';
 import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET, getAssetBudgetValue, getAssetKey, getDisplayDraftSlot, isDraftPickAsset } from '@/utils/draftPickTradeUtils';
 import { buildInitialParticipantsFromSharePayload, buildTradeSharePayload, createDefaultTradeParticipants, decodeTradeSharePayload, encodeTradeSharePayload, hydrateParticipantsFromSharePayload } from '@/utils/tradeShareUtils';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const DEFAULT_POSITION_FILTER = 'ALL';
@@ -1267,8 +1268,9 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
         const contractsText = await contractsResponse.text();
 
         // Fetch fines data
-        const finesResponse = await fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv');
-        const finesText = await finesResponse.text();
+        const finesResponse = await fetch('/api/team-fines', { cache: 'no-store' });
+        if (!finesResponse.ok) throw new Error('Failed to fetch team fines');
+        const finesJson = await finesResponse.json();
 
         // Parse contracts
         const contractRows = contractsText.split('\n');
@@ -1353,19 +1355,7 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
       }
 
       // Parse fines
-      const finesRows = finesText.split('\n');
-      const finesObj = finesRows.slice(1)
-        .filter(row => row.trim())
-        .reduce((acc, row) => {
-          const [team, year1, year2, year3, year4] = row.split(',');
-          acc[team] = {
-            curYear: parseFloat(year1) || 0,
-            year2: parseFloat(year2) || 0,
-            year3: parseFloat(year3) || 0,
-            year4: parseFloat(year4) || 0,
-          };
-          return acc;
-        }, {});
+        const finesObj = teamFinesListToMap(finesJson?.teamFines);
       setFines(finesObj);
 
       // Only show active players for selection, but aggregate active + future contracts per player

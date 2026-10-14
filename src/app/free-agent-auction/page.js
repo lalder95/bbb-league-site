@@ -6,6 +6,7 @@ import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import Papa from 'papaparse';
 import Image from 'next/image';
 import PlayerProfileCard from '@/app/my-team/components/PlayerProfileCard';
+import { teamFinesListToMap } from '@/lib/team-fines';
 import {
   getDraftTimeZone,
   getPlayerEndTime,
@@ -887,8 +888,9 @@ export default function FreeAgentAuctionPage() {
         const contractsResponse = await fetch('/api/contracts/normalized');
         const contractsText = await contractsResponse.text();
 
-        const finesResponse = await fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv');
-        const finesText = await finesResponse.text();
+        const finesResponse = await fetch('/api/team-fines', { cache: 'no-store' });
+        if (!finesResponse.ok) throw new Error('Failed to fetch team fines');
+        const finesJson = await finesResponse.json();
 
         const contractRows = contractsText.split('\n');
         const contracts = contractRows.slice(1)
@@ -910,19 +912,7 @@ export default function FreeAgentAuctionPage() {
             };
           });
 
-        const finesRows = finesText.split('\n');
-        const fines = finesRows.slice(1)
-          .filter(row => row.trim())
-          .reduce((acc, row) => {
-            const [team, year1, year2, year3, year4] = row.split(',');
-            acc[team] = {
-              curYear: parseFloat(year1) || 0,
-              year2: parseFloat(year2) || 0,
-              year3: parseFloat(year3) || 0,
-              year4: parseFloat(year4) || 0,
-            };
-            return acc;
-          }, {});
+        const fines = teamFinesListToMap(finesJson?.teamFines);
 
         const teamCaps = {};
         const rosterMap = {};

@@ -4,6 +4,7 @@ import Papa from 'papaparse';
 import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { downloadCSV, formatNullableForCSV } from '../../utils/csvUtils';
 import TeamTimelineModal from './components/TeamTimelineModal';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const YEAR_KEYS = ['curYear', 'year2', 'year3', 'year4'];
@@ -463,9 +464,10 @@ export default function SalaryCap() {
         const contractsResponse = await fetch('/api/contracts/normalized');
         const contractsText = await contractsResponse.text();
 
-        // Fetch fines data
-        const finesResponse = await fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv');
-        const finesText = await finesResponse.text();
+        // Fetch fines data from the app database-backed API
+        const finesResponse = await fetch('/api/team-fines', { cache: 'no-store' });
+        if (!finesResponse.ok) throw new Error('Failed to fetch team fines');
+        const finesJson = await finesResponse.json();
         
         const parsedCsv = Papa.parse(contractsText, {
           header: true,
@@ -508,20 +510,11 @@ export default function SalaryCap() {
           }
         });
 
-        // Parse fines
-        const finesRows = finesText.split('\n');
-        const fines = finesRows.slice(1)
-          .filter(row => row.trim())
-          .reduce((acc, row) => {
-            const [team, year1, year2, year3, year4] = row.split(',');
-            acc[team] = {
-              curYear: parseFloat(year1) || 0,
-              year2: parseFloat(year2) || 0,
-              year3: parseFloat(year3) || 0,
-              year4: parseFloat(year4) || 0,
-            };
-            return acc;
-          }, {});
+        // Parse fines from the API payload
+        const fines = teamFinesListToMap(
+          finesJson?.teamFines,
+          contractYearOverride || leagueSeason || new Date().getFullYear(),
+        );
 
         // Calculate cap space for each team
         const teamCaps = {};
@@ -577,7 +570,7 @@ export default function SalaryCap() {
     }
 
     fetchData();
-  }, []);
+  }, [contractYearOverride, leagueSeason]);
 
   const standingsRows = useMemo(() => {
     return (rosters || [])

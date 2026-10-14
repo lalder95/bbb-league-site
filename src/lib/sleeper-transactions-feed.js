@@ -3,13 +3,14 @@ import {
   updateMediaFeedSyncState,
   upsertMediaFeedItem,
   getAllUsers,
+  getAllTeamFines,
 } from '@/lib/db-helpers';
 import { getNormalizedContractsCsvText } from '@/lib/normalized-contracts';
 import { createNotificationForMany } from '@/utils/notificationUtils';
 import { generateCutReaction, generateTradeReactions } from '@/lib/sleeper-transaction-reactions';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 const USER_ID = '456973480269705216';
-const FINES_CSV_URL = 'https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv';
 
 async function fetchJson(url) {
   const response = await fetch(url, { cache: 'no-store' });
@@ -120,26 +121,7 @@ function parseCapContracts(csvText) {
     .filter((row) => row.team);
 }
 
-function parseTeamFines(csvText) {
-  return String(csvText || '')
-    .split('\n')
-    .slice(1)
-    .filter((row) => row.trim())
-    .reduce((accumulator, row) => {
-      const [team, year1, year2, year3, year4] = row.split(',');
-      const teamName = String(team || '').trim();
-      if (!teamName) return accumulator;
-      accumulator[teamName] = {
-        curYear: Number(year1 || 0) || 0,
-        year2: Number(year2 || 0) || 0,
-        year3: Number(year3 || 0) || 0,
-        year4: Number(year4 || 0) || 0,
-      };
-      return accumulator;
-    }, {});
-}
-
-function buildTeamCapMap(contractsCsvText, finesCsvText) {
+function buildTeamCapMap(contractsCsvText, finesList) {
   const teamCaps = {};
   parseCapContracts(contractsCsvText).forEach((contract) => {
     if (!teamCaps[contract.team]) {
@@ -157,7 +139,7 @@ function buildTeamCapMap(contractsCsvText, finesCsvText) {
     cap.year4.dead += contract.deadYear4;
   });
 
-  const finesByTeam = parseTeamFines(finesCsvText);
+  const finesByTeam = teamFinesListToMap(finesList);
   Object.entries(teamCaps).forEach(([teamName, cap]) => {
     const teamFines = finesByTeam[teamName] || { curYear: 0, year2: 0, year3: 0, year4: 0 };
     cap.curYear.fines = teamFines.curYear;
@@ -437,16 +419,16 @@ function buildCutEvents(transaction, rosterMap, playerCatalog) {
 
 export async function syncSleeperTransactionsFeed() {
   const leagueId = await resolveBBBLeagueId();
-  const [users, rosters, csvText, finesText] = await Promise.all([
+  const [users, rosters, csvText, finesList] = await Promise.all([
     fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/users`),
     fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/rosters`),
     getNormalizedContractsCsvText(),
-    fetch(FINES_CSV_URL, { cache: 'no-store' }).then((response) => response.text()),
+    getAllTeamFines(),
   ]);
 
   const rosterMap = buildRosterMaps(rosters, users);
   const playerCatalog = new Map(parseContractPlayerRows(csvText).map((row) => [row.playerId, row]));
-  const teamCapMap = buildTeamCapMap(csvText, finesText);
+  const teamCapMap = buildTeamCapMap(csvText, finesList);
   const allUsers = await getAllUsers();
   const recipientIds = allUsers.map((user) => user?.username).filter(Boolean);
   const syncKey = `sleeper-transactions:${leagueId}`;

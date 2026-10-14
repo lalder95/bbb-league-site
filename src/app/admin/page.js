@@ -6,6 +6,9 @@ import Link from 'next/link';
 import AdminToolModal from './components/AdminToolModal';
 import ContractAuditModal from './components/ContractAuditModal';
 import { expandDraftOrderPreview } from '@/utils/mockDraftOrderPreview';
+import { getTeamName } from '@/utils/draftUtils';
+
+const USER_ID = '456973480269705216';
 
 // Use the same name matching logic as PlayerProfileCard (Player Contracts page)
 function getImageFilename(playerName) {
@@ -427,6 +430,344 @@ function NotificationTestCard() {
           </details>
         </div>
       )}
+    </div>
+  );
+}
+
+function TeamFinesManager() {
+  const emptyForm = { team: '', year: String(new Date().getFullYear()), amount: '', notes: '' };
+  const [records, setRecords] = useState([]);
+  const [teamOptions, setTeamOptions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(emptyForm);
+
+  const loadRecords = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/admin/team-fines', { cache: 'no-store' });
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(payload?.error || 'Failed to load team fines');
+      }
+      setRecords(Array.isArray(payload?.teamFines) ? payload.teamFines : []);
+    } catch (loadError) {
+      setError(loadError.message || 'Failed to load team fines');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRecords();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadTeamOptions() {
+      try {
+        const seasonResponse = await fetch('https://api.sleeper.app/v1/state/nfl');
+        if (!seasonResponse.ok) throw new Error('Failed to fetch NFL state');
+        const seasonState = await seasonResponse.json();
+        const currentSeason = seasonState.season;
+
+        const userLeaguesResponse = await fetch(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${currentSeason}`);
+        if (!userLeaguesResponse.ok) throw new Error('Failed to fetch user leagues');
+        const userLeagues = await userLeaguesResponse.json();
+
+        let bbbLeagues = userLeagues.filter((league) =>
+          league.name && (
+            league.name.includes('Budget Blitz Bowl') ||
+            league.name.includes('budget blitz bowl') ||
+            league.name.includes('BBB') ||
+            (league.name.toLowerCase().includes('budget') && league.name.toLowerCase().includes('blitz'))
+          )
+        );
+
+        if (bbbLeagues.length === 0) {
+          const prevSeason = (parseInt(currentSeason, 10) - 1).toString();
+          const prevSeasonResponse = await fetch(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${prevSeason}`);
+
+          if (prevSeasonResponse.ok) {
+            const prevSeasonLeagues = await prevSeasonResponse.json();
+            const prevBBBLeagues = prevSeasonLeagues.filter((league) =>
+              league.name && (
+                league.name.includes('Budget Blitz Bowl') ||
+                league.name.includes('budget blitz bowl') ||
+                league.name.includes('BBB') ||
+                (league.name.toLowerCase().includes('budget') && league.name.toLowerCase().includes('blitz'))
+              )
+            );
+
+            if (prevBBBLeagues.length > 0) {
+              bbbLeagues = prevBBBLeagues;
+            } else if (userLeagues.length > 0) {
+              bbbLeagues = [userLeagues[0]];
+            } else if (prevSeasonLeagues.length > 0) {
+              bbbLeagues = [prevSeasonLeagues[0]];
+            } else {
+              throw new Error('No leagues found for your user ID');
+            }
+          } else if (userLeagues.length > 0) {
+            bbbLeagues = [userLeagues[0]];
+          } else {
+            throw new Error('No leagues found for your user ID');
+          }
+        }
+
+        const mostRecentLeague = bbbLeagues.sort((a, b) => b.season - a.season)[0];
+        const leagueId = mostRecentLeague.league_id;
+
+        const [usersResponse, rostersResponse] = await Promise.all([
+          fetch(`https://api.sleeper.app/v1/league/${leagueId}/users`),
+          fetch(`https://api.sleeper.app/v1/league/${leagueId}/rosters`),
+        ]);
+
+        if (!usersResponse.ok) throw new Error('Failed to fetch users');
+        if (!rostersResponse.ok) throw new Error('Failed to fetch rosters');
+
+        const users = await usersResponse.json();
+        const rosters = await rostersResponse.json();
+
+        const teamNames = (Array.isArray(rosters) ? rosters : [])
+          .map((roster) => getTeamName(roster.roster_id, rosters, users))
+          .map((teamName) => String(teamName || '').trim())
+          .filter(Boolean);
+
+        if (cancelled) return;
+        setTeamOptions(Array.from(new Set(teamNames)).sort((left, right) => left.localeCompare(right)));
+      } catch {
+        if (!cancelled) {
+          setTeamOptions([]);
+        }
+      }
+    }
+
+    loadTeamOptions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+  };
+
+  const handleEdit = (record) => {
+    setEditingId(record._id);
+    setForm({
+      team: record.team || '',
+      year: String(record.year ?? ''),
+      amount: String(record.amount ?? ''),
+      notes: record.notes || '',
+    });
+    setSuccess('');
+    setError('');
+  };
+
+  const selectOptions = Array.from(new Set([
+    ...teamOptions,
+    ...records.map((record) => String(record.team || '').trim()).filter(Boolean),
+    String(form.team || '').trim(),
+  ].filter(Boolean))).sort((left, right) => left.localeCompare(right));
+
+  const handleDelete = async (record) => {
+    if (!window.confirm(`Delete fines for ${record.team}?`)) return;
+
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch(`/api/admin/team-fines/${record._id}`, { method: 'DELETE' });
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(payload?.error || 'Failed to delete team fine');
+      }
+      setSuccess(`Deleted fines for ${record.team}`);
+      if (editingId === record._id) resetForm();
+      await loadRecords();
+    } catch (deleteError) {
+      setError(deleteError.message || 'Failed to delete team fine');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setSuccess('');
+
+    const payload = {
+      team: form.team,
+      year: form.year,
+      amount: form.amount,
+      notes: form.notes,
+    };
+
+    try {
+      const response = await fetch(editingId ? `/api/admin/team-fines/${editingId}` : '/api/admin/team-fines', {
+        method: editingId ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result?.error || 'Failed to save team fine');
+      }
+
+      setSuccess(editingId ? `Updated fines for ${payload.team}` : `Created fines for ${payload.team}`);
+      resetForm();
+      await loadRecords();
+    } catch (saveError) {
+      setError(saveError.message || 'Failed to save team fine');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-4">
+        <div className="grid gap-3 md:grid-cols-3">
+          <label className="space-y-1 md:col-span-1">
+            <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Team</span>
+            <select
+              className="w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm"
+              value={form.team}
+              onChange={(event) => setForm((current) => ({ ...current, team: event.target.value }))}
+              required
+              disabled={selectOptions.length === 0}
+            >
+              <option value="">Select team</option>
+              {selectOptions.map((team) => (
+                <option key={team} value={team}>{team}</option>
+              ))}
+            </select>
+            {selectOptions.length === 0 ? (
+              <div className="text-xs text-white/40">Loading team list…</div>
+            ) : null}
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Year</span>
+            <input
+              type="number"
+              min="2000"
+              step="1"
+              className="w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm"
+              value={form.year}
+              onChange={(event) => setForm((current) => ({ ...current, year: event.target.value }))}
+              required
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Amount</span>
+            <input
+              type="number"
+              min="0"
+              step="0.1"
+              className="w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm"
+              value={form.amount}
+              onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))}
+              placeholder="0"
+              required
+            />
+          </label>
+        </div>
+
+        <label className="space-y-1 block">
+          <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Notes</span>
+          <textarea
+            className="min-h-[96px] w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm"
+            value={form.notes}
+            onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))}
+            placeholder="Add a note about why this fine exists or any commissioner context."
+          />
+        </label>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={saving}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${saving ? 'bg-white/20 text-white/60' : 'bg-[#FF4B1F] text-white hover:bg-[#FF4B1F]/80'}`}
+          >
+            {saving ? 'Saving…' : editingId ? 'Update Fine' : 'Create Fine'}
+          </button>
+          {editingId ? (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+            >
+              Cancel Edit
+            </button>
+          ) : null}
+          <span className="text-xs text-white/55">Each record is one fine. Salary Cap totals every fine for the selected team and year.</span>
+        </div>
+
+        {error ? <div className="text-sm text-red-400">{error}</div> : null}
+        {success ? <div className="text-sm text-green-300">{success}</div> : null}
+      </form>
+
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+        <div className="border-b border-white/10 px-4 py-3 text-sm font-semibold text-white/70">Current Team Fines</div>
+        {loading ? (
+          <div className="px-4 py-6 text-sm text-white/60">Loading fines…</div>
+        ) : records.length === 0 ? (
+          <div className="px-4 py-6 text-sm text-white/60">No team fines saved yet.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="border-b border-white/10 bg-black/20 text-white/60">
+                  <th className="px-4 py-3 text-left">Team</th>
+                  <th className="px-4 py-3 text-right">Year</th>
+                  <th className="px-4 py-3 text-right">Amount</th>
+                  <th className="px-4 py-3 text-left">Notes</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {records.map((record) => (
+                  <tr key={record._id} className="border-b border-white/5 last:border-0">
+                    <td className="px-4 py-3 font-medium text-white">{record.team}</td>
+                    <td className="px-4 py-3 text-right text-white/80">{record.year || '—'}</td>
+                    <td className="px-4 py-3 text-right text-white/80">{Number(record.amount || 0).toFixed(1)}</td>
+                    <td className="px-4 py-3 text-left text-white/65">{record.notes || '—'}</td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(record)}
+                          className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(record)}
+                          disabled={saving}
+                          className="rounded-full border border-red-400/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1005,6 +1346,12 @@ export default function AdminPage() {
       description: 'Inspect active players without local card art and sort by team, salary, position, or KTC.',
       status: loadingMissing ? 'Loading image index' : `${sortedImages.length} players flagged`,
     },
+    {
+      key: 'team-fines',
+      title: 'Team Fines',
+      description: 'Create, update, and remove salary-cap fines directly in the website database.',
+      status: 'Open editor',
+    },
   ];
 
   return (
@@ -1408,6 +1755,16 @@ export default function AdminPage() {
         widthClass="max-w-3xl"
       >
         <NotificationTestCard />
+      </AdminToolModal>
+
+      <AdminToolModal
+        isOpen={activeTool === 'team-fines'}
+        onClose={() => setActiveTool(null)}
+        title="Team Fines"
+        description="Manage per-team salary cap fines inside the database instead of editing an external CSV."
+        widthClass="max-w-5xl"
+      >
+        <TeamFinesManager />
       </AdminToolModal>
 
       <AdminToolModal

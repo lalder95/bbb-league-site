@@ -4,6 +4,7 @@ import { useSession } from 'next-auth/react';
 import PlayerProfileCard from '@/app/my-team/components/PlayerProfileCard';
 import TradeSummary from '@/app/trade/TradeSummary';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET, getAssetKey, isDraftPickAsset, getDraftPickKtcValue } from '@/utils/draftPickTradeUtils';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 // Trade History Page
 // Fetches per-season trade data via our API route and allows filtering by season and teams involved.
@@ -316,12 +317,12 @@ export default function TradeHistoryPage() {
       try {
         const [contractsResp, finesResp] = await Promise.all([
           fetch('/api/contracts/normalized'),
-          fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv'),
+          fetch('/api/team-fines', { cache: 'no-store' }),
         ]);
 
-        const [text, finesText] = await Promise.all([
+        const [text, finesJson] = await Promise.all([
           contractsResp.text(),
-          finesResp.text(),
+          finesResp.json(),
         ]);
 
         const rows = text.split('\n').filter(Boolean);
@@ -428,19 +429,7 @@ export default function TradeHistoryPage() {
           return acc;
         }, {});
 
-        const finesRows = finesText.split('\n').filter(Boolean);
-        const nextFines = finesRows.slice(1).reduce((acc, row) => {
-          const [team, year1, year2, year3, year4] = row.split(',');
-          const key = String(team || '').trim();
-          if (!key) return acc;
-          acc[key] = {
-            curYear: parseFloat(year1) || 0,
-            year2: parseFloat(year2) || 0,
-            year3: parseFloat(year3) || 0,
-            year4: parseFloat(year4) || 0,
-          };
-          return acc;
-        }, {});
+        const nextFines = teamFinesListToMap(finesJson?.teamFines);
 
         setContractsMap(displayMap);
         setContractAssets(aggregatedAssets);

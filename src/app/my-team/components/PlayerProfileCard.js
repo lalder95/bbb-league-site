@@ -9,17 +9,13 @@ import Image from 'next/image';
 import { useSession } from 'next-auth/react';
 import {
   ArrowRight,
-  BadgeDollarSign,
   BarChart3,
-  CalendarRange,
   ChevronLeft,
   ClipboardList,
   FileText,
   History,
   NotebookPen,
   RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -239,10 +235,8 @@ export default function PlayerProfileCard({
   const [playerStats, setPlayerStats] = useState(null);
   const [nextGame, setNextGame] = useState(null);
   const [playerGameHistory, setPlayerGameHistory] = useState(null); // null=not fetched, []=no data
+  const [futureGameProjections, setFutureGameProjections] = useState([]);
   const [gameHistoryLoading, setGameHistoryLoading] = useState(false);
-  const [playerProjections, setPlayerProjections] = useState(null); // null=not fetched, []=no data
-  const [projectionsLoading, setProjectionsLoading] = useState(false);
-  const [projectionsLastRefreshed, setProjectionsLastRefreshed] = useState(null);
   const [leagueScoringSettings, setLeagueScoringSettings] = useState(null); // null=not fetched
   const [chartView, setChartView] = useState('pts'); // 'pts' | 'usage' | 'yds' | 'tds'
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -452,14 +446,42 @@ export default function PlayerProfileCard({
     async function fetchStatsAndNextGame() {
       setPlayerStats(null);
       setNextGame(null);
+      setPlayerGameHistory(null);
+      setFutureGameProjections([]);
 
       // Only fetch when the card is expanded to avoid N cards × M events
       if (!expanded) {
         return;
       }
 
-      if (!contract?.playerName) {
-        console.warn('[ESPN DEBUG] Skipping ESPN fetch: missing contract.playerName', { contract });
+      const sleeperPlayerId = contract?.playerId || playerId;
+      if (sleeperPlayerId) {
+        setGameHistoryLoading(true);
+        try {
+          const params = new URLSearchParams({
+            playerId: String(sleeperPlayerId),
+            position: contract?.position || '',
+            team: contract?.nflTeam || '',
+          });
+          const payload = await fetchCachedJson(`/api/sleeper/player-game-history?${params.toString()}`, 300_000);
+          if (payload?.ok) {
+            setPlayerGameHistory(Array.isArray(payload.games) ? payload.games : []);
+            setFutureGameProjections(Array.isArray(payload.futureGames) ? payload.futureGames : []);
+            setNextGame(payload.nextGame || null);
+            if (payload.latestGame) {
+              setPlayerStats({
+                groups: Array.isArray(payload.latestGame.groups) ? payload.latestGame.groups : [],
+                event: payload.latestGame,
+              });
+            }
+          } else {
+            setPlayerGameHistory([]);
+          }
+        } catch {
+          setPlayerGameHistory([]);
+        } finally {
+          setGameHistoryLoading(false);
+        }
         return;
       }
 
@@ -660,9 +682,19 @@ export default function PlayerProfileCard({
     fetchStatsAndNextGame();
   }, [expanded, contract?.playerName, contract?.nflTeam]);
 
+  useEffect(() => {
+    if (!expanded || (activeTab !== 'analytics' && activeTab !== 'history' && activeTab !== 'value')) return;
+    if (leagueScoringSettings !== null) return;
+
+    fetchCachedJson('/api/sleeper/scoring-settings', 3_600_000)
+      .then((payload) => setLeagueScoringSettings(payload?.ok ? (payload.scoring_settings || {}) : {}))
+      .catch(() => setLeagueScoringSettings({}));
+  }, [expanded, activeTab, leagueScoringSettings]);
+
   // Multi-game history fetch — runs when analytics tab becomes active
   useEffect(() => {
     if (!expanded || (activeTab !== 'analytics' && activeTab !== 'history' && activeTab !== 'value')) return;
+    if (playerId !== undefined && playerId !== null) return;
     if (!contract?.playerName || !contract?.nflTeam) return;
     // Already loaded for this player — skip
     if (playerGameHistory !== null) return;
@@ -878,10 +910,8 @@ export default function PlayerProfileCard({
   // Reset game history when player changes
   useEffect(() => {
     setPlayerGameHistory(null);
+    setFutureGameProjections([]);
     setGameHistoryLoading(false);
-    setPlayerProjections(null);
-    setProjectionsLoading(false);
-    setProjectionsLastRefreshed(null);
     // Don't reset leagueScoringSettings — it's league-wide, not player-specific
   }, [contract?.playerName, contract?.nflTeam]);
 
@@ -947,33 +977,6 @@ export default function PlayerProfileCard({
       cancelled = true;
     };
   }, [expanded, activeTab, playerId, session?.user?.id, sessionStatus]);
-
-  // Projections fetch — runs when projections tab becomes active
-  useEffect(() => {
-    if (!expanded || activeTab !== 'projections') return;
-    if (!contract?.playerName) return;
-    if (playerProjections !== null) return; // already loaded for this player
-
-    let cancelled = false;
-    setProjectionsLoading(true);
-
-    const url = `/api/projections?playerName=${encodeURIComponent(contract.playerName)}&nflTeam=${encodeURIComponent(contract.nflTeam || '')}&position=${encodeURIComponent(contract.position || '')}`;
-
-    fetchCachedJson(url, 3_600_000)
-      .then(json => {
-        if (cancelled) return;
-        setPlayerProjections(json?.ok ? (json.weeks || []) : []);
-        if (json?.lastRefreshed) setProjectionsLastRefreshed(json.lastRefreshed);
-      })
-      .catch(() => {
-        if (!cancelled) setPlayerProjections([]);
-      })
-      .finally(() => {
-        if (!cancelled) setProjectionsLoading(false);
-      });
-
-    return () => { cancelled = true; };
-  }, [expanded, activeTab, contract?.playerName, contract?.nflTeam, contract?.position, playerProjections]);
 
   const valueProfile = useMemo(() => {
     const positionKey = String(contract?.position || '').toUpperCase();
@@ -1282,8 +1285,8 @@ export default function PlayerProfileCard({
       value: activeContractCount ? `${activeContractCount} tracked` : 'No active deals',
     },
     {
-      label: 'ESPN sync',
-      value: playerStats ? 'Box score cached' : nextGame ? 'Next game cached' : expanded ? 'Awaiting feed' : 'Idle',
+      label: 'Sleeper sync',
+      value: playerStats ? 'Stat line cached' : nextGame ? 'Next game cached' : expanded ? 'Awaiting feed' : 'Idle',
     },
     {
       label: 'Status',
@@ -1317,40 +1320,22 @@ export default function PlayerProfileCard({
       );
     }
 
-    const summaryCards = [
+    const contractDetails = [
       {
         label: 'Contract type',
         value: safeDisplay(activeContractRows[0]?.contractType),
-        icon: FileText,
       },
       {
         label: 'Current hit',
         value: formatSalary(aggregateCurrentSalary),
-        icon: BadgeDollarSign,
       },
       {
         label: 'Control through',
         value: latestControlYear ? String(controlThroughYear) : 'TBD',
-        icon: CalendarRange,
       },
-    ];
-
-    const eligibilityCards = [
-      {
-        label: 'RFA eligibility',
-        active: activeEligibility.rfa,
-        years: 7,
-      },
-      {
-        label: 'Franchise tag',
-        active: franchiseTagEligibleOverall,
-        years: 1,
-      },
-      {
-        label: 'Extension eligibility',
-        active: extensionEligible,
-        years: 3,
-      },
+      { label: 'RFA eligibility', value: activeEligibility.rfa ? 'Eligible' : 'Not eligible' },
+      { label: 'Franchise tag', value: franchiseTagEligibleOverall ? 'Eligible' : 'Not eligible' },
+      { label: 'Extension eligibility', value: extensionEligible ? 'Eligible' : 'Not eligible' },
     ];
 
     const currentSeason = new Date().getFullYear();
@@ -1360,67 +1345,74 @@ export default function PlayerProfileCard({
     const futureContractYears = latestFutureContractYear && earliestFutureContractStartYear
       ? Math.max(0, latestFutureContractYear - earliestFutureContractStartYear + 1)
       : 0;
-    const controlSegments = [
+    const signedControlSegments = [
       {
         label: 'Current contract',
         shortLabel: 'Contract',
         years: currentContractYears,
         active: currentContractYears > 0,
-        color: 'from-[#f35b2f] to-[#ff9f68]',
+        className: 'border-[#ff9f68]/50 bg-[#f35b2f] text-[#08111d]',
       },
       {
         label: 'Future contract',
         shortLabel: 'Future',
         years: futureContractYears,
         active: futureContractYears > 0,
-        color: 'from-amber-400 to-yellow-200',
+        className: 'border-amber-200/50 bg-amber-400 text-[#08111d]',
       },
+    ].filter((segment) => segment.active && segment.years > 0);
+    const potentialControlSegments = [
       {
         label: 'Extension',
         shortLabel: 'Ext',
         years: extensionEligible ? 3 : 0,
         active: extensionEligible,
-        color: 'from-violet-500 to-fuchsia-300',
+        className: 'border-violet-300/70 bg-violet-400/20 text-violet-200',
       },
       {
         label: 'RFA base contract',
         shortLabel: 'RFA Base',
         years: activeEligibility.rfa ? 4 : 0,
         active: activeEligibility.rfa,
-        color: 'from-cyan-500 to-sky-300',
+        className: 'border-cyan-300/70 bg-cyan-400/20 text-cyan-100',
       },
       {
         label: 'RFA extension',
         shortLabel: 'RFA Ext',
         years: activeEligibility.rfa ? 3 : 0,
         active: activeEligibility.rfa,
-        color: 'from-indigo-500 to-blue-300',
+        className: 'border-indigo-300/70 bg-indigo-400/20 text-indigo-100',
       },
       {
         label: 'Franchise tag',
         shortLabel: 'Tag',
         years: franchiseTagEligibleOverall ? 1 : 0,
         active: franchiseTagEligibleOverall,
-        color: 'from-emerald-500 to-emerald-300',
+        className: 'border-emerald-300/70 bg-emerald-400/20 text-emerald-100',
       },
     ].filter((segment) => segment.active && segment.years > 0);
-    const totalControlYears = controlSegments.reduce((total, segment) => total + segment.years, 0);
+    const signedControlYears = signedControlSegments.reduce((total, segment) => total + segment.years, 0);
+    const potentialControlYears = potentialControlSegments.reduce((total, segment) => total + segment.years, 0);
+    const totalControlYears = signedControlYears + potentialControlYears;
     const timelineStartYear = Number.parseInt(currentSeason, 10) || new Date().getFullYear();
-    let nextSegmentStartYear = timelineStartYear;
-    const controlSegmentsWithYears = controlSegments.map((segment) => {
-      const startYear = nextSegmentStartYear;
-      const endYear = startYear + segment.years - 1;
-      nextSegmentStartYear = endYear + 1;
-      return {
-        ...segment,
-        startYear,
-        endYear,
-      };
-    });
-    const timelineYears = Array.from(
-      { length: Math.max(0, controlThroughYear - timelineStartYear + 1) },
-      (_, index) => timelineStartYear + index
-    );
+    const timelineTracks = [
+      {
+        label: 'Signed',
+        segments: signedControlSegments,
+        emptyLabel: 'No signed control',
+        startYear: timelineStartYear,
+        years: signedControlYears,
+        showSalary: true,
+      },
+      {
+        label: 'Potential',
+        segments: potentialControlSegments,
+        emptyLabel: 'No potential control',
+        startYear: timelineStartYear + signedControlYears,
+        years: potentialControlYears,
+        showSalary: false,
+      },
+    ];
     const timelineYearSalaryMap = new Map();
     activeContractRows.forEach((entry) => {
       const status = String(entry.status).toLowerCase();
@@ -1439,49 +1431,25 @@ export default function PlayerProfileCard({
 
     return (
       <div className="flex min-h-full flex-col gap-6">
-        <div className={isMobile ? 'mx-auto w-[85%]' : ''}>
-        <div className="grid gap-2 sm:grid-cols-3">
-          {summaryCards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.label}
-                className="relative overflow-hidden rounded-[1.15rem] border border-white/10 bg-black/20 px-3 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-              >
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[#f7a37c] opacity-30">
-                  <Icon className="h-10 w-10" strokeWidth={1.8} aria-hidden="true" />
-                </span>
-                <div className="relative z-10 text-center">
-                  <p className="text-[0.62rem] font-bold uppercase tracking-[0.24em] text-white/55">
-                    {item.label}
-                  </p>
-                  <p className="mt-2 text-lg font-black uppercase tracking-[0.06em] text-white">{item.value}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        </div>
-
-        <div className={isMobile ? 'mx-auto w-[85%]' : ''}>
-        <div className="grid gap-2 sm:grid-cols-3">
-          {eligibilityCards.map((item) => {
-            const Icon = item.active ? ShieldCheck : ShieldAlert;
-            return (
-              <div
-                key={item.label}
-                className={`relative overflow-hidden rounded-[1.15rem] border px-3 py-2 ${item.active ? 'border-emerald-400/35 bg-emerald-500/10' : 'border-red-400/35 bg-black/20'}`}
-              >
-                <span className={`pointer-events-none absolute inset-0 flex items-center justify-center opacity-30 ${item.active ? 'text-emerald-200' : 'text-red-200'}`}>
-                  <Icon className="h-10 w-10" strokeWidth={1.9} aria-hidden="true" />
-                </span>
-                <div className="relative z-10 rounded-xl bg-[#08111d]/72 px-2 py-1 text-center backdrop-blur-[1px]">
-                  <p className="text-[0.62rem] font-black uppercase tracking-[0.24em] text-white/90 [text-shadow:0_1px_0_rgba(0,0,0,0.35)]">{item.label}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <div className={`overflow-hidden rounded-[1.25rem] border border-white/10 bg-black/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${isMobile ? 'mx-auto w-[85%]' : ''}`}>
+          <table className="w-full border-collapse text-left">
+            <tbody className="divide-y divide-white/10">
+              {contractDetails.map((item) => {
+                const isEligible = item.value === 'Eligible';
+                const isIneligible = item.value === 'Not eligible';
+                return (
+                  <tr key={item.label}>
+                    <th scope="row" className="w-1/2 px-4 py-3 text-[0.68rem] font-bold uppercase tracking-[0.18em] text-white/55">
+                      {item.label}
+                    </th>
+                    <td className={`px-4 py-3 text-right text-sm font-black uppercase tracking-[0.06em] ${isEligible ? 'text-emerald-300' : isIneligible ? 'text-red-300' : 'text-white'}`}>
+                      {item.value}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
 
         <div className="rounded-[1.25rem] border border-white/10 bg-black/20 px-3 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
@@ -1495,42 +1463,71 @@ export default function PlayerProfileCard({
               </p>
             </div>
             <p className="text-xs font-black uppercase tracking-[0.08em] text-white/86">
-              {totalControlYears} years
+              {signedControlYears}-{totalControlYears} years
             </p>
           </div>
 
-          <div className="mt-2 overflow-hidden rounded-full border border-white/10 bg-[#08111d] p-0.5">
-            <div className="flex h-8 w-full gap-0.5">
-              {controlSegmentsWithYears.map((segment) => (
-                <div
-                  key={segment.label}
-                  className={`flex h-full items-center justify-center rounded-full bg-gradient-to-r px-1.5 text-center ${segment.color}`}
-                  style={{ width: totalControlYears > 0 ? `${(segment.years / totalControlYears) * 100}%` : '0%' }}
-                  title={`${segment.label}: ${segment.years} year${segment.years === 1 ? '' : 's'} (${segment.startYear}${segment.endYear !== segment.startYear ? `-${segment.endYear}` : ''})`}
-                >
-                  <span className="truncate text-[0.58rem] font-black uppercase tracking-[0.16em] text-[#04111d]">
-                    {segment.shortLabel}
-                  </span>
+          <div className="mt-3 space-y-2">
+            {timelineTracks.map((track) => {
+              const trackYears = Array.from(
+                { length: Math.max(1, track.years) },
+                (_, index) => track.startYear + index
+              );
+              return (
+              <div key={track.label}>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="text-[0.58rem] font-black uppercase tracking-[0.16em] text-white/45">
+                    {track.label}
+                  </p>
+                  {track.years > 0 ? (
+                    <p className="text-[0.55rem] font-bold uppercase tracking-[0.1em] text-white/32">
+                      {track.startYear}-{track.startYear + track.years - 1}
+                    </p>
+                  ) : null}
                 </div>
-              ))}
-            </div>
-          </div>
-
-          {timelineYears.length > 0 && (
-            <div className="mt-0.5">
-              <div className="grid gap-0.5 text-[0.58rem] font-bold uppercase tracking-[0.16em] text-white/45" style={{ gridTemplateColumns: `repeat(${timelineYears.length}, minmax(0, 1fr))` }}>
-                {timelineYears.map((year) => (
-                  <div key={year} className="flex flex-col items-center gap-[0.125rem] text-center leading-none">
-                    <span className="h-1 w-px bg-white/12" aria-hidden="true" />
-                    <span>{year}</span>
-                    <span className="text-[0.5rem] font-black uppercase tracking-[0.14em] text-white/28">
-                      {timelineYearSalaryMap.has(year) ? formatSalary(timelineYearSalaryMap.get(year)) : '-'}
-                    </span>
+                <div
+                  className="grid min-w-0 gap-0.5"
+                  style={{ gridTemplateColumns: `repeat(${trackYears.length}, minmax(0, 1fr))` }}
+                >
+                  {track.segments.length ? track.segments.map((segment) => (
+                    <div
+                      key={segment.label}
+                      className={`flex h-7 min-w-0 items-center justify-center rounded-md border px-0.5 text-center ${segment.className}`}
+                      style={{ gridColumn: `span ${segment.years} / span ${segment.years}` }}
+                      title={`${segment.label}: ${segment.years} year${segment.years === 1 ? '' : 's'}`}
+                    >
+                      <span className="truncate text-[0.5rem] font-black uppercase tracking-[0.08em]">
+                        {segment.shortLabel}
+                      </span>
+                    </div>
+                  )) : (
+                    <div className="col-span-full flex h-7 items-center rounded-md border border-dashed border-white/10 px-2 text-[0.55rem] font-bold uppercase tracking-[0.1em] text-white/25">
+                      {track.emptyLabel}
+                    </div>
+                  )}
+                </div>
+                {track.years > 0 ? (
+                  <div
+                    className="mt-1 grid gap-0.5 text-[0.58rem] font-bold uppercase tracking-[0.1em] text-white/45"
+                    style={{ gridTemplateColumns: `repeat(${trackYears.length}, minmax(0, 1fr))` }}
+                  >
+                    {trackYears.map((year) => (
+                      <div key={year} className="flex flex-col items-center gap-[0.125rem] text-center leading-none">
+                        <span className="h-1 w-px bg-white/12" aria-hidden="true" />
+                        <span>{year}</span>
+                        {track.showSalary ? (
+                          <span className="text-[0.5rem] font-black uppercase tracking-[0.14em] text-white/28">
+                            {timelineYearSalaryMap.has(year) ? formatSalary(timelineYearSalaryMap.get(year)) : '-'}
+                          </span>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : null}
               </div>
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
 
       </div>
@@ -1602,12 +1599,12 @@ export default function PlayerProfileCard({
           </div>
         ) : null}
 
-        {/* ESPN box score (if available) */}
+        {/* Sleeper stat line (if available) */}
         {hasStats ? (
           <div className="rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[0.68rem] font-black uppercase tracking-[0.28em] text-white/55">Latest ESPN box score</p>
+                <p className="text-[0.68rem] font-black uppercase tracking-[0.28em] text-white/55">Latest Sleeper stat line</p>
                 <p className="mt-2 text-lg font-black uppercase tracking-[0.06em] text-white">
                   {gameMeta?.shortName || `${safeDisplay(contract.nflTeam)} ${locationLine} ${gameMeta?.opponent || 'TBD'}`}
                 </p>
@@ -1777,6 +1774,7 @@ export default function PlayerProfileCard({
             </div>
           );
         })()}
+
       </div>
     );
   };
@@ -2206,146 +2204,93 @@ export default function PlayerProfileCard({
   };
 
   const renderProjectionsTab = () => {
-    const ss = leagueScoringSettings || {};
-    const recPts = Number(ss.rec) || 0;
-    const recPtsLabel = recPts >= 1 ? 'PPR' : recPts === 0.5 ? 'Half-PPR' : 'Standard';
-    const histPos = String(contract?.position || '').toUpperCase();
-
-    if (projectionsLoading) {
+    if (gameHistoryLoading || playerGameHistory === null) {
       return (
-        <div className="flex min-h-full flex-col gap-4">
-          <div className="flex items-center justify-center py-8 text-white/40 text-sm">
-            Loading projections…
+        <div className="flex min-h-full items-center justify-center rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-6 text-sm text-white/40">
+          Loading Sleeper projections...
+        </div>
+      );
+    }
+
+    if (!futureGameProjections.length) {
+      return (
+        <div className="flex min-h-full items-center justify-center rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-6 text-center">
+          <div>
+            <p className="text-sm text-white/40">No future-game projections are available.</p>
+            <p className="mt-1 text-[0.7rem] text-white/25">Sleeper projections are available during the regular season.</p>
           </div>
         </div>
       );
     }
 
-    const hasData = Array.isArray(playerProjections) && playerProjections.some(w => w.projectedPts != null && w.projectedPts > 0);
-
-    if (!hasData) {
-      return (
-        <div className="flex min-h-full flex-col gap-4">
-          <div className="rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-6 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-            <p className="text-sm text-white/40">No projection data available for this player.</p>
-            <p className="mt-1 text-[0.7rem] text-white/25">Projections are only available during the regular season.</p>
-          </div>
-        </div>
-      );
-    }
-
-    const chartData = (playerProjections || []).map(w => ({
-      week: `Wk ${w.week}`,
-      pts: w.projectedPts != null ? Math.round(w.projectedPts * 10) / 10 : 0,
-    }));
-
-    const statColumns = (() => {
-      if (histPos === 'QB') return [
-        { key: 'passYd', label: 'Pass Yd' },
-        { key: 'passTD', label: 'Pass TD' },
-        { key: 'rushYd', label: 'Rush Yd' },
-      ];
-      if (histPos === 'RB') return [
-        { key: 'rushAtt', label: 'Att' },
-        { key: 'rushYd', label: 'Rush Yd' },
-        { key: 'rec', label: 'Rec' },
-        { key: 'recYd', label: 'Rec Yd' },
-      ];
-      return [
-        { key: 'targets', label: 'Tgt' },
-        { key: 'rec', label: 'Rec' },
-        { key: 'recYd', label: 'Rec Yd' },
-        { key: 'recTD', label: 'Rec TD' },
-      ];
-    })();
-
-    const relativeTime = (ts) => {
-      if (!ts) return 'Unknown';
-      const mins = Math.round((Date.now() - ts) / 60000);
-      if (mins < 2) return 'Just now';
-      if (mins < 60) return `${mins}m ago`;
-      const hrs = Math.round(mins / 60);
-      if (hrs < 24) return `${hrs}h ago`;
-      return `${Math.round(hrs / 24)}d ago`;
-    };
+    const projectedValues = futureGameProjections.map((game) => Number(game.projectedPoints) || 0);
+    const projectedAverage = Math.round(
+      (projectedValues.reduce((total, value) => total + value, 0) / projectedValues.length) * 10
+    ) / 10;
+    const displayMax = Math.max(30, ...projectedValues);
+    const barTrackRem = 8.125;
+    const averageBottomRem = displayMax > 0 ? (projectedAverage / displayMax) * barTrackRem : 0;
 
     return (
-      <div className="flex min-h-full flex-col gap-4">
-        {/* Scoring format + chart */}
-        <div className="rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <div className="mb-3 flex items-center justify-between">
+      <div className="rounded-[1.25rem] border border-white/10 bg-black/20 px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+        <div className="flex items-start justify-between gap-3">
+          <div>
             <p className="text-[0.65rem] font-bold uppercase tracking-[0.26em] text-white/50">
-              Projected pts · {recPtsLabel}
+              Projected points
             </p>
-            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[0.6rem] font-semibold uppercase tracking-wide text-white/40">
-              {recPtsLabel}
-            </span>
+            <p className="mt-1 text-3xl font-black leading-none tracking-tight text-white">
+              {projectedAverage}
+              <span className="ml-1 text-base font-medium text-white/40">avg</span>
+            </p>
           </div>
-          <ResponsiveContainer width="100%" height={140}>
-            <BarChart data={chartData} margin={{ top: 4, right: 4, left: -28, bottom: 0 }}>
-              <XAxis dataKey="week" tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.4)' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.4)' }} axisLine={false} tickLine={false} />
-              <RechartsTooltip
-                contentStyle={{ background: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, fontSize: 11 }}
-                labelStyle={{ color: 'rgba(255,255,255,0.6)' }}
-                itemStyle={{ color: '#f35b2f' }}
-                formatter={(val) => [`${val} pts`, 'Projected']}
-              />
-              <Bar dataKey="pts" radius={[3, 3, 0, 0]}>
-                {chartData.map((entry, idx) => (
-                  <Cell key={idx} fill={entry.pts > 0 ? '#f35b2f' : 'rgba(255,255,255,0.1)'} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          <span className="pt-1 text-[0.58rem] font-semibold uppercase tracking-[0.14em] text-white/35">
+            Sleeper
+          </span>
         </div>
 
-        {/* Stats table */}
-        <div className="rounded-[1.25rem] border border-white/10 bg-black/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] overflow-hidden">
-          <table className="w-full text-[0.68rem]">
-            <thead>
-              <tr className="border-b border-white/10">
-                <th className="px-3 py-2 text-left font-bold uppercase tracking-widest text-white/40">Wk</th>
-                <th className="px-2 py-2 text-right font-bold uppercase tracking-widest text-white/40">Pts</th>
-                {statColumns.map(col => (
-                  <th key={col.key} className="px-2 py-2 text-right font-bold uppercase tracking-widest text-white/40">{col.label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(playerProjections || []).map((w, i) => (
-                <tr key={w.week} className={i % 2 === 0 ? 'bg-white/[0.02]' : ''}>
-                  <td className="px-3 py-1.5 text-white/60">{w.week}</td>
-                  <td className="px-2 py-1.5 text-right font-semibold" style={{ color: w.projectedPts ? '#f35b2f' : 'rgba(255,255,255,0.25)' }}>
-                    {w.projectedPts != null ? Math.round(w.projectedPts * 10) / 10 : '—'}
-                  </td>
-                  {statColumns.map(col => (
-                    <td key={col.key} className="px-2 py-1.5 text-right text-white/50">
-                      {w[col.key] || '—'}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="relative mt-4 flex gap-1.5" style={{ height: '8.75rem' }}>
+          {futureGameProjections.map((game) => {
+            const projectedPoints = Number(game.projectedPoints) || 0;
+            const height = displayMax > 0 ? Math.min((projectedPoints / displayMax) * 100, 100) : 0;
+            return (
+              <div key={`${game.week}-${game.opponent}`} className="flex h-full flex-1 flex-col items-center gap-1">
+                <div className="h-1.5 w-1.5 rounded-full bg-[#f7a37c]" title={`Week ${game.week} projection`} />
+                <div className="relative flex w-full flex-1 items-end overflow-hidden rounded-t-sm bg-white/8">
+                  <div
+                    className="w-full rounded-t-sm bg-[#f35b2f] transition-all duration-500"
+                    style={{ height: `${Math.max(height, projectedPoints > 0 ? 3 : 0)}%` }}
+                  />
+                  {projectedPoints > 0 ? (
+                    <span className="absolute inset-x-0 top-0 pt-0.5 text-center text-[0.6rem] font-black text-white/75">
+                      {Math.round(projectedPoints * 10) / 10}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+          {projectedAverage > 0 ? (
+            <div
+              className="pointer-events-none absolute inset-x-0 flex items-center"
+              style={{ bottom: `${averageBottomRem.toFixed(3)}rem` }}
+            >
+              <div className="h-px w-full border-t border-dashed border-white/40" />
+              <span className="ml-1 shrink-0 text-[0.58rem] font-bold text-white/50">{projectedAverage}</span>
+            </div>
+          ) : null}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-1 text-[0.63rem] text-white/30">
-          <span>Last refreshed: {relativeTime(projectionsLastRefreshed)}</span>
-          <button
-            type="button"
-            onClick={() => {
-              // Clear client cache entry so next fetch is fresh
-              const url = `/api/projections?playerName=${encodeURIComponent(contract?.playerName || '')}&nflTeam=${encodeURIComponent(contract?.nflTeam || '')}&position=${encodeURIComponent(contract?.position || '')}`;
-              ESPN_CACHE.delete(url);
-              setPlayerProjections(null);
-              setProjectionsLoading(false);
-            }}
-            className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[0.63rem] text-white/40 hover:bg-white/10 hover:text-white/60 transition-colors"
-          >
-            Refresh
-          </button>
+        <div className="mt-1.5 flex gap-1.5">
+          {futureGameProjections.map((game) => (
+            <div key={`${game.week}-${game.opponent}`} className="flex flex-1 flex-col items-center">
+              <span className="w-full truncate text-center text-[0.56rem] font-bold text-white/50">
+                {game.homeAway === 'away' ? '@' : 'vs'}{game.opponent || 'TBD'}
+              </span>
+              <span className="text-[0.54rem] text-white/30">
+                {game.date ? new Date(game.date).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) : `Wk ${game.week}`}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
     );

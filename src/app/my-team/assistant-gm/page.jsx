@@ -7,6 +7,7 @@ import { getSleeperLeagueWeekAndYear } from '../../../utils/sleeperUtils';
 import { useDraftOrder } from '../../../hooks/useDraftOrder';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET } from '../../../utils/draftPickTradeUtils';
 import { getLeagueRosters } from '../myTeamApi';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 export default function AssistantGMPage() {
   // All hooks must be called unconditionally and before any early returns
@@ -63,10 +64,10 @@ export default function AssistantGMPage() {
       try {
         const [contractsResponse, finesResponse] = await Promise.all([
           fetch('/api/contracts/normalized'),
-          fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv'),
+          fetch('/api/team-fines', { cache: 'no-store' }),
         ]);
         const text = await contractsResponse.text();
-        const finesText = await finesResponse.text();
+        const finesJson = await finesResponse.json();
         const rows = text.split('\n').filter(Boolean);
         if (rows.length < 2) return setPlayerContracts([]);
         const header = rows[0].split(',').map(h => h.trim());
@@ -105,18 +106,7 @@ export default function AssistantGMPage() {
           });
         });
 
-        const fines = finesText.split('\n').slice(1)
-          .filter(row => row.trim())
-          .reduce((acc, row) => {
-            const [team, year1, year2, year3, year4] = row.split(',');
-            acc[team] = {
-              curYear: parseFloat(year1) || 0,
-              year2: parseFloat(year2) || 0,
-              year3: parseFloat(year3) || 0,
-              year4: parseFloat(year4) || 0,
-            };
-            return acc;
-          }, {});
+        const fines = teamFinesListToMap(finesJson?.teamFines);
 
         console.log('[AssistantGM Debug] Loaded contracts:', contracts.slice(0, 5), `Total: ${contracts.length}`);
         setPlayerContracts(contracts);

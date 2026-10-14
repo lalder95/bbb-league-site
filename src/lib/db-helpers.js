@@ -549,6 +549,134 @@ export async function deleteRuleChange(id) {
   }
 }
 
+function normalizeTeamFineTeamName(team) {
+  return String(team || '').trim();
+}
+
+function toTeamFineValue(value) {
+  const parsed = Number.parseFloat(String(value ?? '').replace(/[$,]/g, '').trim());
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+async function getTeamFinesCollection() {
+  const db = await getDatabase();
+  return db.collection('teamFines');
+}
+
+async function migrateLegacyTeamFines(collection) {
+  const legacyFines = await collection.find({ year: { $exists: false } }).toArray();
+  if (legacyFines.length === 0) return;
+
+  const baseYear = new Date().getFullYear();
+  const operations = legacyFines.flatMap((legacyFine) => (
+    [legacyFine.curYear, legacyFine.year2, legacyFine.year3, legacyFine.year4]
+      .map((amount, offset) => ({
+        team: normalizeTeamFineTeamName(legacyFine.team),
+        year: baseYear + offset,
+        amount: toTeamFineValue(amount),
+        notes: String(legacyFine.notes || '').trim(),
+        createdAt: legacyFine.createdAt || new Date(),
+        updatedAt: new Date(),
+        createdBy: legacyFine.createdBy || null,
+      }))
+      .filter((fine) => fine.team && fine.amount !== 0)
+  ));
+
+  if (operations.length > 0) {
+    await collection.insertMany(operations);
+  }
+
+  await collection.deleteMany({ _id: { $in: legacyFines.map((fine) => fine._id) } });
+}
+
+export async function addTeamFine({ team, year, amount, notes, createdBy }) {
+  try {
+    const normalizedTeam = normalizeTeamFineTeamName(team);
+    if (!normalizedTeam) {
+      return { success: false, error: 'team is required' };
+    }
+
+    const normalizedYear = Number.parseInt(year, 10);
+    if (!Number.isFinite(normalizedYear) || normalizedYear < 2000) {
+      return { success: false, error: 'year must be a valid year' };
+    }
+
+    const col = await getTeamFinesCollection();
+    const doc = {
+      team: normalizedTeam,
+      year: normalizedYear,
+      amount: toTeamFineValue(amount),
+      notes: String(notes || '').trim(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      createdBy: createdBy || null,
+    };
+
+    const result = await col.insertOne(doc);
+    return { success: true, insertedId: result.insertedId, teamFine: { ...doc, _id: result.insertedId } };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function getAllTeamFines() {
+  try {
+    const col = await getTeamFinesCollection();
+    await migrateLegacyTeamFines(col);
+    const list = await col.find({}).sort({ team: 1, year: 1, createdAt: -1 }).toArray();
+    return list;
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function updateTeamFine(id, { team, year, amount, notes }) {
+  try {
+    if (!id) return { success: false, error: 'id is required' };
+    const _id = typeof id === 'string' ? new ObjectId(id) : id;
+    const col = await getTeamFinesCollection();
+    const update = {};
+
+    if (team !== undefined) {
+      const normalizedTeam = normalizeTeamFineTeamName(team);
+      if (!normalizedTeam) return { success: false, error: 'team is required' };
+      update.team = normalizedTeam;
+    }
+    if (year !== undefined) {
+      const normalizedYear = Number.parseInt(year, 10);
+      if (!Number.isFinite(normalizedYear) || normalizedYear < 2000) {
+        return { success: false, error: 'year must be a valid year' };
+      }
+      update.year = normalizedYear;
+    }
+    if (amount !== undefined) update.amount = toTeamFineValue(amount);
+    if (notes !== undefined) update.notes = String(notes || '').trim();
+
+    if (Object.keys(update).length === 0) {
+      return { success: false, error: 'No fields to update' };
+    }
+
+    update.updatedAt = new Date();
+
+    const result = await col.updateOne({ _id }, { $set: update });
+    return { success: true, modifiedCount: result.modifiedCount };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function deleteTeamFine(id) {
+  try {
+    if (!id) return { success: false, error: 'id is required' };
+    const _id = typeof id === 'string' ? new ObjectId(id) : id;
+    const col = await getTeamFinesCollection();
+    const result = await col.deleteOne({ _id });
+    return { success: true, deletedCount: result.deletedCount };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
 export async function getBankerFeedThread(tweetKey) {
   try {
     if (!tweetKey) {

@@ -1,16 +1,14 @@
 import { getNormalizedContractsData } from '@/lib/normalized-contracts';
-import { getContractManagementSettings } from '@/lib/db-helpers';
-import { fetchJson, fetchText } from '@/lib/assistant-gm/fetch';
+import { getAllTeamFines, getContractManagementSettings } from '@/lib/db-helpers';
+import { fetchJson } from '@/lib/assistant-gm/fetch';
 import {
   calculateTeamCapSnapshot,
   createRookiePickObligation,
-  parseTeamFinesCsv,
 } from '@/lib/salary-cap-calculator';
 import { calculateDraftOrderForLeague, resolveTargetDraftSeason } from '@/utils/draftOrderCalculator';
 import { createDraftPickAsset, getAssetBudgetValue } from '@/utils/draftPickTradeUtils';
 import { buildTradeSharePayload, encodeTradeSharePayload } from '@/utils/tradeShareUtils';
-
-const FINES_CSV_URL = 'https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv';
+import { teamFinesListToMap } from '@/lib/team-fines';
 const PICK_ROUNDS = [1, 2, 3, 4, 5, 6, 7];
 const PICK_YEARS = 3;
 
@@ -115,9 +113,9 @@ export async function getAssistantGMLeagueSnapshot({ onStageTiming, deadlineAt }
   ]);
   const leagueYear = Number(state?.season);
   if (!Number.isFinite(leagueYear) || leagueYear < 2000) throw new Error('Could not resolve league year from Sleeper state');
-  const [tradedPicks, finesText, drafts, league] = await Promise.all([
+  const [tradedPicks, finesList, drafts, league] = await Promise.all([
     measureStage(onStageTiming, 'tradedPicksMs', () => fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/traded_picks`, fetchOptions).catch(useOptionalFallback)),
-    measureStage(onStageTiming, 'finesCsvMs', () => fetchText(FINES_CSV_URL, fetchOptions)),
+    measureStage(onStageTiming, 'finesMs', () => getAllTeamFines()),
     measureStage(onStageTiming, 'draftsMs', () => fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/drafts`, fetchOptions).catch(useOptionalFallback)),
     measureStage(onStageTiming, 'leagueSettingsMs', () => fetchJson(`https://api.sleeper.app/v1/league/${leagueId}`, fetchOptions)),
   ]);
@@ -183,7 +181,7 @@ export async function getAssistantGMLeagueSnapshot({ onStageTiming, deadlineAt }
     contracts,
     users: Array.isArray(users) ? users : [],
     rosters: Array.isArray(rosters) ? rosters : [],
-    finesByTeam: parseTeamFinesCsv(finesText),
+    finesByTeam: teamFinesListToMap(finesList),
     teamNameByRosterId,
     rosterIdByTeam,
     targetDraftSeason,

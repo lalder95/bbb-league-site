@@ -7,6 +7,7 @@ import EligiblePlayerCard from './EligiblePlayerCard';
 import FranchiseTagCard from './FranchiseTagCard';
 import RFATagCard from './RFATagCard';
 import Image from 'next/image';
+import { teamFinesListToMap } from '@/lib/team-fines';
 
 export default function ContractManagementPage() {
   const { data: session, status } = useSession();
@@ -160,22 +161,12 @@ export default function ContractManagementPage() {
     async function fetchPlayerData() {
       const [response, finesResponse] = await Promise.all([
         fetch('/api/contracts/normalized'),
-        fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_TeamFines.csv'),
+        fetch('/api/team-fines', { cache: 'no-store' }),
       ]);
       // Parse fines
       try {
-        const finesText = await finesResponse.text();
-        const finesRows = finesText.split('\n');
-        const finesMap = finesRows.slice(1).filter(r => r.trim()).reduce((acc, row) => {
-          const [team, year1, year2, year3, year4] = row.split(',');
-          if (team) acc[team.trim()] = {
-            curYear: parseFloat(year1) || 0,
-            year2: parseFloat(year2) || 0,
-            year3: parseFloat(year3) || 0,
-            year4: parseFloat(year4) || 0,
-          };
-          return acc;
-        }, {});
+        const finesJson = await finesResponse.json();
+        const finesMap = teamFinesListToMap(finesJson?.teamFines);
         setTeamFines(finesMap);
       } catch { /* ignore fines errors */ }
       const text = await response.text();
