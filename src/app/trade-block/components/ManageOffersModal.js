@@ -50,6 +50,7 @@ const OFFER_STATUS_META = {
 function OfferCard({ offer, listing, session, onAction, actionLoading }) {
   const meta = OFFER_STATUS_META[offer.status] || { label: offer.status, color: 'bg-white/10 text-white/40' };
   const isOwner = session?.user?.name === listing?.posterUsername;
+  const isOfferer = session?.user?.name === offer.offererUsername;
   const isAdmin = session?.user?.role === 'admin';
   const totalKtc = useMemo(() => (offer.assets || []).reduce((s, a) => s + Number(a.ktcValue || a.pickKtcValue || 0), 0), [offer.assets]);
 
@@ -100,9 +101,9 @@ function OfferCard({ offer, listing, session, onAction, actionLoading }) {
       )}
 
       {/* Actions */}
-      {(isOwner || isAdmin) && ['pending', 'selected'].includes(offer.status) && (
+      {((offer.status === 'pending' && (isOwner || isOfferer || isAdmin)) || (offer.status === 'selected' && isAdmin)) && (
         <div className="flex gap-2 flex-wrap">
-          {offer.status === 'pending' && (
+          {offer.status === 'pending' && (isOwner || isAdmin) && (
             <>
               <button
                 type="button"
@@ -121,6 +122,16 @@ function OfferCard({ offer, listing, session, onAction, actionLoading }) {
                 Reject
               </button>
             </>
+          )}
+          {offer.status === 'pending' && isOfferer && (
+            <button
+              type="button"
+              disabled={actionLoading}
+              onClick={() => onAction(offer.offerId, 'withdraw')}
+              className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/60 hover:bg-white/10 transition disabled:opacity-50"
+            >
+              Rescind Offer
+            </button>
           )}
           {offer.status === 'selected' && isAdmin && (
             <>

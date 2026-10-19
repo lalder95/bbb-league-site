@@ -266,11 +266,11 @@ export default function TradeHistoryPage() {
   // Fetch trades when season changes
   useEffect(() => {
     if (!season) return;
-    async function loadTrades() {
+    async function loadTrades({ showLoading = false } = {}) {
       try {
-        setLoadingTrades(true);
+        if (showLoading) setLoadingTrades(true);
         setError(null);
-        const res = await fetch(`/api/history/trades?season=${season}`);
+        const res = await fetch(`/api/history/trades?season=${season}`, { cache: 'no-store' });
         if (!res.ok) throw new Error('Failed to fetch trades');
         const json = await res.json();
         const fetched = json.trades || [];
@@ -285,10 +285,14 @@ export default function TradeHistoryPage() {
         setError(e.message);
         setTrades([]);
       } finally {
-        setLoadingTrades(false);
+        if (showLoading) setLoadingTrades(false);
       }
     }
-    loadTrades();
+
+    loadTrades({ showLoading: true });
+    const intervalId = window.setInterval(loadTrades, 60 * 1000);
+
+    return () => window.clearInterval(intervalId);
   }, [season]);
 
   // Lazy-load Sleeper players (trimmed) once per page to build a lookup map for PlayerProfileCard fallbacks

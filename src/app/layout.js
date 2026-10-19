@@ -2,6 +2,7 @@
 import { Geist, Geist_Mono } from "next/font/google";
 import Navigation from '@/components/Navigation';
 import ConditionalNewsTicker from '@/components/ConditionalNewsTicker';
+import FooterTradeCounter from '@/components/FooterTradeCounter';
 import ServiceWorkerRegistration from '@/components/ServiceWorkerRegistration';
 import { Providers } from './providers';
 import { headers } from 'next/headers';
@@ -32,28 +33,11 @@ function toMilliseconds(value) {
   return numeric < 1e12 ? numeric * 1000 : numeric;
 }
 
-function formatSinceLastTrade(lastTradeMs) {
-  if (!lastTradeMs) return 'No trades yet this season';
-
-  const diffMs = Math.max(0, Date.now() - lastTradeMs);
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-
-  let elapsed = '';
-  if (days > 0) elapsed = `${days}d ${hours}h`;
-  else if (hours > 0) elapsed = `${hours}h ${minutes}m`;
-  else elapsed = `${minutes}m`;
-
-  return `${elapsed} since last trade`;
-}
-
 async function getFooterTradeCounterData() {
   const fallback = {
-    seasonLabel: `${new Date().getFullYear()} Season`,
+    season: String(new Date().getFullYear()),
     count: 0,
-    sinceText: 'No trades yet this season',
+    lastTradeMs: null,
   };
 
   try {
@@ -77,7 +61,7 @@ async function getFooterTradeCounterData() {
     }
 
     const response = await fetch(`${protocol}://${host}/api/history/trades?season=${encodeURIComponent(season)}`, {
-      next: { revalidate: 3600 },
+      next: { revalidate: 60 },
     });
 
     if (!response.ok) return fallback;
@@ -93,9 +77,9 @@ async function getFooterTradeCounterData() {
     }
 
     return {
-      seasonLabel: `${season} Season`,
+      season,
       count: trades.length,
-      sinceText: formatSinceLastTrade(lastTradeMs),
+      lastTradeMs,
     };
   } catch {
     return fallback;
@@ -129,11 +113,11 @@ export default async function RootLayout({ children }) {
           }}>
             <div className="mx-auto grid w-full max-w-[1200px] grid-cols-1 items-start gap-4 px-4 md:grid-cols-[minmax(180px,1fr)_auto_minmax(180px,1fr)] md:items-center">
               <div className="order-2 md:order-1 md:justify-self-start">
-                <div className="inline-flex min-w-[150px] flex-col items-center rounded-md border border-[#223] bg-[rgba(0,0,0,0.2)] px-3 py-2 text-center">
-                  <div className="text-[0.65rem] leading-tight text-[#888]">{tradeCounter.seasonLabel}</div>
-                  <div className="mt-1 text-2xl font-semibold leading-none text-[#f2f2f2]">{tradeCounter.count} Trades</div>
-                  <div className="mt-1 text-[0.65rem] leading-tight text-[#888]">{tradeCounter.sinceText}</div>
-                </div>
+                <FooterTradeCounter
+                  season={tradeCounter.season || String(new Date().getFullYear())}
+                  initialCount={tradeCounter.count}
+                  initialLastTradeMs={tradeCounter.lastTradeMs || null}
+                />
               </div>
 
               <div className="order-1 text-center md:order-2">

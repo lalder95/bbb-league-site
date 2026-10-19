@@ -6,8 +6,7 @@ import userSleeperIds from '@/data/user-sleeper-ids.json';
 //   season=YYYY (required)
 // Optional future params: team=<user_id>
 // This performs multiple Sleeper API calls (users, rosters, weekly transactions) and filters for type==='trade'.
-// To avoid huge payloads, we only iterate weeks until an empty transactions response is observed twice consecutively.
-// NOTE: Sleeper transaction endpoint requires a week number; trades can occur in any week including playoffs.
+// Sleeper transaction endpoint requires a week number; trades can occur after quiet weeks and during playoffs.
 
 const LOCAL_USERNAME_BY_SLEEPER_ID = new Map(
   (Array.isArray(userSleeperIds) ? userSleeperIds : []).map((entry) => [String(entry.sleeperId || ''), String(entry.username || '').trim()]).filter(([sleeperId, username]) => sleeperId && username)
@@ -19,19 +18,27 @@ export async function GET(request) {
     const season = searchParams.get('season');
     if (!season) return new Response(JSON.stringify({ error: 'season query param required' }), { status: 400 });
 
-    // Cache policy: past seasons monthly, current or future hourly
+    // Cache policy: past seasons monthly, current or future for one minute.
     const nowYear = new Date().getFullYear();
-    const revalidateSeconds = Number(season) < nowYear ? 30 * 24 * 60 * 60 : 60 * 60; // 30d or 1h
+    const isHistoricalSeason = Number(season) < nowYear;
+    const revalidateSeconds = isHistoricalSeason ? 30 * 24 * 60 * 60 : 60; // 30d or 1m
     const cacheHeaders = {
       'Content-Type': 'application/json',
-      'Cache-Control': `public, s-maxage=${revalidateSeconds}, stale-while-revalidate=${revalidateSeconds}`
+      'Cache-Control': isHistoricalSeason
+        ? `public, s-maxage=${revalidateSeconds}, stale-while-revalidate=${revalidateSeconds}`
+        : `public, s-maxage=${revalidateSeconds}, stale-while-revalidate=0`,
     };
+    const fetchSleeper = (url) => (
+      isHistoricalSeason
+        ? fetch(url, { next: { revalidate: revalidateSeconds } })
+        : fetch(url, { cache: 'no-store' })
+    );
 
     // Sleeper user id that owns BBB leagues (same as used in history page)
     const USER_ID = '456973480269705216';
 
     // Find BBB leagues for this season
-  const leaguesRes = await fetch(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${season}`, { next: { revalidate: revalidateSeconds } });
+  const leaguesRes = await fetchSleeper(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${season}`);
     if (!leaguesRes.ok) throw new Error('Failed to fetch leagues for season');
     const leagues = await leaguesRes.json();
     const bbbLeagues = leagues.filter(league => {
@@ -50,7 +57,7 @@ export async function GET(request) {
     // Helper: fetch rookie (linear) draft info for a given season, cache by season
     // Helper: fetch a league meta record
     async function getLeagueMeta(leagueId) {
-      const res = await fetch(`https://api.sleeper.app/v1/league/${leagueId}`, { next: { revalidate: revalidateSeconds } });
+      const res = await fetchSleeper(`https://api.sleeper.app/v1/league/${leagueId}`);
       if (!res.ok) return null;
       return res.json();
     }
@@ -73,7 +80,7 @@ export async function GET(request) {
       }
       // Fallback: scan user's leagues for the target season and select the one whose previous chain links back to baseLeagueId
       try {
-        const leaguesRes2 = await fetch(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${seasonStr}`);
+        const leaguesRes2 = await fetchSleeper(`https://api.sleeper.app/v1/user/${USER_ID}/leagues/nfl/${seasonStr}`);
         if (leaguesRes2.ok) {
           const leagues2 = await leaguesRes2.json();
           const bbbCandidates = (Array.isArray(leagues2) ? leagues2 : []).filter(l => {
@@ -130,8 +137,8 @@ export async function GET(request) {
 
       const [meta, usersRes, rostersRes] = await Promise.all([
         getLeagueMeta(leagueId),
-        fetch(`https://api.sleeper.app/v1/league/${leagueId}/users`, { next: { revalidate: revalidateSeconds } }),
-        fetch(`https://api.sleeper.app/v1/league/${leagueId}/rosters`, { next: { revalidate: revalidateSeconds } })
+        fetchSleeper(`https://api.sleeper.app/v1/league/${leagueId}/users`),
+        fetchSleeper(`https://api.sleeper.app/v1/league/${leagueId}/rosters`)
       ]);
 
       if (!usersRes.ok || !rostersRes.ok) {
@@ -190,8 +197,8 @@ export async function GET(request) {
 
       // Fetch rosters and drafts in that resolved league+season
       const [rostersRes2, draftsRes2] = await Promise.all([
-        fetch(`https://api.sleeper.app/v1/league/${leagueIdForSeason}/rosters`, { next: { revalidate: revalidateSeconds } }),
-        fetch(`https://api.sleeper.app/v1/league/${leagueIdForSeason}/drafts`, { next: { revalidate: revalidateSeconds } })
+        fetchSleeper(`https://api.sleeper.app/v1/league/${leagueIdForSeason}/rosters`),
+        fetchSleeper(`https://api.sleeper.app/v1/league/${leagueIdForSeason}/drafts`)
       ]);
       if (!rostersRes2.ok || !draftsRes2.ok) { draftInfoCache.set(key, null); return null; }
   const [rosters2, drafts2] = await Promise.all([rostersRes2.json(), draftsRes2.json()]);
@@ -203,7 +210,7 @@ export async function GET(request) {
       // Prefer fetching the full draft object to reliably get draft_order
       let draftOrder = {};
       try {
-  const draftObjRes = await fetch(`https://api.sleeper.app/v1/draft/${linearDraft.draft_id}`, { next: { revalidate: revalidateSeconds } });
+  const draftObjRes = await fetchSleeper(`https://api.sleeper.app/v1/draft/${linearDraft.draft_id}`);
         if (draftObjRes.ok) {
           const draftObj = await draftObjRes.json();
           draftOrder = draftObj?.draft_order || {};
@@ -218,7 +225,7 @@ export async function GET(request) {
       let picksLookup = new Map();
       let dpicks2 = [];
       try {
-  const picksRes2 = await fetch(`https://api.sleeper.app/v1/draft/${linearDraft.draft_id}/picks`, { next: { revalidate: revalidateSeconds } });
+  const picksRes2 = await fetchSleeper(`https://api.sleeper.app/v1/draft/${linearDraft.draft_id}/picks`);
         if (picksRes2.ok) {
           dpicks2 = await picksRes2.json();
           picksLookup = new Map(
@@ -269,8 +276,8 @@ export async function GET(request) {
     for (const league of bbbLeagues) {
       // Fetch users & rosters for name mapping
       const [usersRes, rostersRes] = await Promise.all([
-        fetch(`https://api.sleeper.app/v1/league/${league.league_id}/users`, { next: { revalidate: revalidateSeconds } }),
-        fetch(`https://api.sleeper.app/v1/league/${league.league_id}/rosters`, { next: { revalidate: revalidateSeconds } })
+        fetchSleeper(`https://api.sleeper.app/v1/league/${league.league_id}/users`),
+        fetchSleeper(`https://api.sleeper.app/v1/league/${league.league_id}/rosters`)
       ]);
       if (!usersRes.ok || !rostersRes.ok) continue;
       const users = await usersRes.json();
@@ -288,7 +295,7 @@ export async function GET(request) {
       // Fetch all drafts for this league and build a lookup for linear drafts by season
       const draftInfoBySeason = new Map();
       try {
-  const draftsRes = await fetch(`https://api.sleeper.app/v1/league/${league.league_id}/drafts`, { next: { revalidate: revalidateSeconds } });
+  const draftsRes = await fetchSleeper(`https://api.sleeper.app/v1/league/${league.league_id}/drafts`);
         if (draftsRes.ok) {
           const drafts = await draftsRes.json();
           const linearDrafts = Array.isArray(drafts) ? drafts.filter(d => d.type === 'linear') : [];
@@ -296,7 +303,7 @@ export async function GET(request) {
             // Build a lookup of picks for this draft keyed by (season|slot|round)
             let picksLookup = new Map();
             try {
-              const picksRes = await fetch(`https://api.sleeper.app/v1/draft/${d.draft_id}/picks`, { next: { revalidate: revalidateSeconds } });
+              const picksRes = await fetchSleeper(`https://api.sleeper.app/v1/draft/${d.draft_id}/picks`);
               if (picksRes.ok) {
                 const dpicks = await picksRes.json();
                 picksLookup = new Map(
@@ -326,19 +333,14 @@ export async function GET(request) {
         }
       } catch {}
 
-  // Iterate weeks 1-18; stop early after 2 consecutive empty weeks (post-season end)
-      let consecutiveEmpty = 0;
+      // Scan every week because two quiet weeks can precede a later trade.
       for (let week = 1; week <= 18; week++) {
-  const txRes = await fetch(`https://api.sleeper.app/v1/league/${league.league_id}/transactions/${week}`, { next: { revalidate: revalidateSeconds } });
+  const txRes = await fetchSleeper(`https://api.sleeper.app/v1/league/${league.league_id}/transactions/${week}`);
         if (!txRes.ok) continue;
         const transactions = await txRes.json();
         const tradeTx = transactions.filter(t => t.type === 'trade');
         if (tradeTx.length === 0) {
-          consecutiveEmpty++;
-          if (consecutiveEmpty >= 2) break; // assume no more trades
           continue;
-        } else {
-          consecutiveEmpty = 0;
         }
 
         for (const trade of tradeTx) {
@@ -492,11 +494,11 @@ export async function GET(request) {
       }
     }
 
-    // Sort oldest -> newest chronologically
+    // Sort newest -> oldest chronologically.
     allTrades.sort((a, b) => {
-      if (a.season !== b.season) return a.season - b.season;
-      if (a.week !== b.week) return a.week - b.week;
-      return (a.created || 0) - (b.created || 0);
+      if (a.season !== b.season) return b.season - a.season;
+      if (a.week !== b.week) return b.week - a.week;
+      return (b.created || 0) - (a.created || 0);
     });
 
     return new Response(JSON.stringify({ season, trades: allTrades }), { status: 200, headers: cacheHeaders });
