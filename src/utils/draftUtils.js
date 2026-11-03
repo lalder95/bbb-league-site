@@ -41,25 +41,26 @@ export const getTeamName = (rosterId, rosters, users) => {
    * Determine pick position based on roster_id and draft order
    */
   export const getPickPositionInRound = (round, rosterId, draftOrder, standingsRows = []) => {
-    if (Array.isArray(standingsRows) && standingsRows.length > 0) {
-      const standingsSortedWorstToBest = standingsRows
-        .slice()
-        .sort((left, right) => {
-          if (left.wins !== right.wins) return left.wins - right.wins;
-          if (left.pointsFor !== right.pointsFor) return left.pointsFor - right.pointsFor;
-          return Number(left.rosterId) - Number(right.rosterId);
-        });
-      const standingsPosition = standingsSortedWorstToBest.findIndex((item) => Number(item.rosterId) === Number(rosterId)) + 1;
-      if (standingsPosition > 0) {
-        return standingsPosition;
-      }
+// The calculated draft order is the canonical source; slots belong to the original roster, not the traded-to owner.
+    if (Array.isArray(draftOrder) && draftOrder.length > 0) {
+      const entry = draftOrder.find(item => Number(item.originalRosterId ?? item.rosterId) === Number(rosterId));
+      const slot = Number(entry?.slot);
+      return Number.isFinite(slot) && slot > 0 ? slot : (parseInt(rosterId) || 1);
     }
 
-    // If we have a draft order, use it
-    if (draftOrder.length > 0) {
-      const position = draftOrder.findIndex(item => item.rosterId === parseInt(rosterId)) + 1;
-      return position > 0 ? position : (parseInt(rosterId) || 1); // Fallback to roster_id if not found
-    }
+      if (Array.isArray(standingsRows) && standingsRows.length > 0) {
+        const standingsSortedWorstToBest = standingsRows
+          .slice()
+          .sort((left, right) => {
+            if (left.wins !== right.wins) return left.wins - right.wins;
+            if (left.pointsFor !== right.pointsFor) return left.pointsFor - right.pointsFor;
+            return Number(left.rosterId) - Number(right.rosterId);
+          });
+        const standingsPosition = standingsSortedWorstToBest.findIndex((item) => Number(item.rosterId) === Number(rosterId)) + 1;
+        if (standingsPosition > 0) {
+          return standingsPosition;
+        }
+      }
     
     // Otherwise fall back to roster_id as a proxy (not ideal, but better than nothing)
     return parseInt(rosterId) || 1;
