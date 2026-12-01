@@ -11,15 +11,44 @@ const STYLES = {
 
 export default function ImplicationBadge({ badge }) {
   const [open, setOpen] = useState(false);
+  const [tooltipPosition, setTooltipPosition] = useState({ left: '50%', top: 0 });
   const ref = useRef(null);
+  const buttonRef = useRef(null);
 
   useEffect(() => {
     if (!open) return undefined;
+
     const close = (event) => {
       if (ref.current && !ref.current.contains(event.target)) setOpen(false);
     };
+
+    const updatePosition = () => {
+      const button = buttonRef.current;
+      if (!button) return;
+
+      const rect = button.getBoundingClientRect();
+      const gutter = 16;
+      const tooltipWidth = Math.min(208, window.innerWidth - gutter * 2);
+      const left = Math.max(gutter + tooltipWidth / 2, Math.min(window.innerWidth - gutter - tooltipWidth / 2, rect.left + rect.width / 2));
+      const estimatedTooltipHeight = 130;
+      const below = rect.bottom + 8 + estimatedTooltipHeight <= window.innerHeight;
+      const top = below
+        ? rect.bottom + 8
+        : Math.max(gutter, rect.top - estimatedTooltipHeight - 8);
+
+      setTooltipPosition({ left, top });
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
+
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      document.removeEventListener('pointerdown', close);
+    };
   }, [open]);
 
   if (!badge) return null;
@@ -42,6 +71,7 @@ export default function ImplicationBadge({ badge }) {
       onMouseLeave={() => setOpen(false)}
     >
       <button
+        ref={buttonRef}
         type="button"
         className={`${className} cursor-help`}
         aria-expanded={open}
@@ -55,7 +85,8 @@ export default function ImplicationBadge({ badge }) {
       {open && (
         <span
           role="tooltip"
-          className="absolute z-30 left-1/2 top-full mt-1 w-52 -translate-x-1/2 rounded-md border border-white/20 bg-black/95 p-2 text-xs normal-case font-normal tracking-normal text-white/90 shadow-lg whitespace-normal"
+          className="fixed z-[100] w-52 -translate-x-1/2 rounded-md border border-white/20 bg-black/95 p-2 text-xs normal-case font-normal tracking-normal text-white/90 shadow-lg whitespace-normal"
+          style={{ left: `${tooltipPosition.left}px`, top: `${tooltipPosition.top}px`, maxWidth: 'calc(100vw - 32px)' }}
         >
           {badge.tooltip}
         </span>
