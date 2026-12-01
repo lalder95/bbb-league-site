@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { getAssetBudgetValue, isDraftPickAsset } from '@/utils/draftPickTradeUtils';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 
 // Helper to get team name (mimics TradedPicks.js usage)
 function getTeamName(rosterId, rosters, users) {
@@ -205,10 +206,10 @@ export default function AssistantGMChat({
       capData.year4.fines = Number(fines.year4) || 0;
 
       ['curYear', 'year2', 'year3', 'year4'].forEach((yearKey) => {
-        capData[yearKey].remaining = capData[yearKey].total
+        capData[yearKey].remaining = roundCapValue(capData[yearKey].total
           - capData[yearKey].active
           - capData[yearKey].dead
-          - capData[yearKey].fines;
+          - capData[yearKey].fines);
       });
     });
 

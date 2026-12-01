@@ -5,6 +5,7 @@ import PlayerProfileCard from '@/app/my-team/components/PlayerProfileCard';
 import TradeSummary from '@/app/trade/TradeSummary';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET, getAssetKey, isDraftPickAsset, getDraftPickKtcValue } from '@/utils/draftPickTradeUtils';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 
 // Trade History Page
 // Fetches per-season trade data via our API route and allows filtering by season and teams involved.
@@ -117,7 +118,7 @@ const calculateTradeImpactsForParticipants = ({ participants, contractAssets, fi
     cap.year4.fines = Number(teamFines.year4) || 0;
 
     ['curYear', 'year2', 'year3', 'year4'].forEach((year) => {
-      cap[year].remaining = cap[year].total - cap[year].active - cap[year].dead - cap[year].fines;
+      cap[year].remaining = roundCapValue(cap[year].total - cap[year].active - cap[year].dead - cap[year].fines);
     });
 
     return cap;
@@ -129,7 +130,7 @@ const calculateTradeImpactsForParticipants = ({ participants, contractAssets, fi
     incomingAssets.forEach((asset) => addAssetCapHit(afterCap, asset));
 
     ['curYear', 'year2', 'year3', 'year4'].forEach((year) => {
-      afterCap[year].remaining = afterCap[year].total - afterCap[year].active - afterCap[year].dead - afterCap[year].fines;
+      afterCap[year].remaining = roundCapValue(afterCap[year].total - afterCap[year].active - afterCap[year].dead - afterCap[year].fines);
     });
 
     return {

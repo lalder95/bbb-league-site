@@ -10,6 +10,11 @@ const YEAR_FIELD_MAP = {
   year4: { salary: 'Relative Year 4 Salary', dead: 'Relative Year 4 Dead', offset: 3 },
 };
 
+// Rounds up to the next tenth (2.11 -> 2.2); the toFixed pass absorbs float noise so 2.1 stays 2.1, and + 0 turns -0 into 0.
+export function roundCapValue(value) {
+  return Math.ceil(Number((Number(value) * 10).toFixed(6))) / 10 + 0;
+}
+
 function toNumber(value) {
   const parsed = Number.parseFloat(String(value ?? '').replace(/[$,]/g, '').trim());
   return Number.isFinite(parsed) ? parsed : 0;
@@ -93,11 +98,11 @@ export function calculateTeamCapSnapshot({
       const capYear = getCapYearForKey(yearKey, baseSeason);
       cap[yearKey].rookie = rookiePicks.reduce((sum, pick) => sum + getDraftPickYearAmount(pick, capYear), 0);
     }
-    cap[yearKey].remaining = cap[yearKey].total
+    cap[yearKey].remaining = roundCapValue(cap[yearKey].total
       - cap[yearKey].active
       - cap[yearKey].dead
       - cap[yearKey].fines
-      - cap[yearKey].rookie;
+      - cap[yearKey].rookie);
   });
 
   return cap;

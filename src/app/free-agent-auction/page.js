@@ -7,6 +7,7 @@ import Papa from 'papaparse';
 import Image from 'next/image';
 import PlayerProfileCard from '@/app/my-team/components/PlayerProfileCard';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 import {
   getDraftTimeZone,
   getPlayerEndTime,
@@ -229,7 +230,7 @@ function formatDraftDateTimeInput(value, timeZone) {
 }
 
 function formatCapSpace(value) {
-  return `$${value.toFixed(1)}`;
+  return `$${roundCapValue(value).toFixed(1)}`;
 }
 
 function getCapSpaceColor(value) {
@@ -956,10 +957,10 @@ export default function FreeAgentAuctionPage() {
           capData.year4.fines = teamFines.year4;
 
           ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-            capData[year].remaining = capData[year].total -
+            capData[year].remaining = roundCapValue(capData[year].total -
               capData[year].active -
               capData[year].dead -
-              capData[year].fines;
+              capData[year].fines);
           });
         });
 

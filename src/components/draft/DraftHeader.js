@@ -2,9 +2,10 @@
 
 import React from 'react';
 import { CalendarDays, Layers3, Sparkles, ShieldCheck } from 'lucide-react';
+import { ROOKIE_DRAFT_ROUNDS } from '@/utils/rookieSalaryScale';
 
 const DraftHeader = ({ draftInfo, draftYear }) => {
-  const rounds = draftInfo?.settings?.rounds || '---';
+  const rounds = Math.max(Number(draftInfo?.settings?.rounds) || 0, ROOKIE_DRAFT_ROUNDS);
   const format = draftInfo?.type ? draftInfo.type.charAt(0).toUpperCase() + draftInfo.type.slice(1) : '---';
 
   return (

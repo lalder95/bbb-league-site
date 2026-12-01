@@ -1,7 +1,7 @@
 // src/utils/draftUtils.js
 // Helper functions for draft-related components
 
-import { getRookieSalary as getRookieSalaryFromScale } from '@/utils/rookieSalaryScale';
+import { getRookieSalary as getRookieSalaryFromScale, ROOKIE_DRAFT_ROUNDS } from '@/utils/rookieSalaryScale';
 
 /**
  * Get team name by roster_id
@@ -93,7 +93,8 @@ export const getTeamName = (rosterId, rosters, users) => {
     // Add original picks (each team gets one per round)
     rosters.forEach(roster => {
       const teamName = getTeamNameFn(roster.roster_id);
-      const rounds = draftInfo?.settings?.rounds || 5;
+      // Sleeper's draft settings may report fewer rounds than the league's 7-round rookie draft.
+      const rounds = Math.max(Number(draftInfo?.settings?.rounds) || 0, ROOKIE_DRAFT_ROUNDS);
       
       for (let round = 1; round <= rounds; round++) {
         // Get pick position based on draft order (for first round primarily)

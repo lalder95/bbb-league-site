@@ -5,6 +5,7 @@ import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { downloadCSV, formatNullableForCSV } from '../../utils/csvUtils';
 import TeamTimelineModal from './components/TeamTimelineModal';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const YEAR_KEYS = ['curYear', 'year2', 'year3', 'year4'];
@@ -554,10 +555,10 @@ export default function SalaryCap() {
           
           // Calculate remaining for each year
           ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-            capData[year].remaining = capData[year].total - 
+            capData[year].remaining = roundCapValue(capData[year].total - 
               capData[year].active - 
               capData[year].dead - 
-              capData[year].fines;
+              capData[year].fines);
           });
         });
 
@@ -684,10 +685,10 @@ export default function SalaryCap() {
 
       return {
         ...team,
-        curYear: { ...team.curYear, rookie: curYearRookie, remaining: team.curYear.remaining - curYearRookie },
-        year2: { ...team.year2, rookie: year2Rookie, remaining: team.year2.remaining - year2Rookie },
-        year3: { ...team.year3, rookie: year3Rookie, remaining: team.year3.remaining - year3Rookie },
-        year4: { ...team.year4, rookie: year4Rookie, remaining: team.year4.remaining - year4Rookie },
+        curYear: { ...team.curYear, rookie: curYearRookie, remaining: roundCapValue(team.curYear.remaining - curYearRookie) },
+        year2: { ...team.year2, rookie: year2Rookie, remaining: roundCapValue(team.year2.remaining - year2Rookie) },
+        year3: { ...team.year3, rookie: year3Rookie, remaining: roundCapValue(team.year3.remaining - year3Rookie) },
+        year4: { ...team.year4, rookie: year4Rookie, remaining: roundCapValue(team.year4.remaining - year4Rookie) },
       };
     });
   }, [teams, includeRookieObligations, getTeamDraftPicks, contractYearOverride, leagueSeason]);
@@ -707,7 +708,7 @@ export default function SalaryCap() {
   });
 
   const formatCapSpace = (value) => {
-    return `$${value.toFixed(1)}`;
+    return `$${roundCapValue(value).toFixed(1)}`;
   };
 
   const getCapSpaceColor = (value) => {

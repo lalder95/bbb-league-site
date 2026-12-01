@@ -8,6 +8,8 @@ export const ROOKIE_SALARY_SCALE = {
   7: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
 };
 
+export const ROOKIE_DRAFT_ROUNDS = 7;
+
 export const ROOKIE_DEAD_MONEY_BY_ROUND = {
   1: 50,
   2: 35,

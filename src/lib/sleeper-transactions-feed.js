@@ -9,6 +9,7 @@ import { getNormalizedContractsCsvText } from '@/lib/normalized-contracts';
 import { createNotificationForMany } from '@/utils/notificationUtils';
 import { generateCutReaction, generateTradeReactions } from '@/lib/sleeper-transaction-reactions';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 
 const USER_ID = '456973480269705216';
 
@@ -148,7 +149,7 @@ function buildTeamCapMap(contractsCsvText, finesList) {
     cap.year4.fines = teamFines.year4;
 
     ['curYear', 'year2', 'year3', 'year4'].forEach((yearKey) => {
-      cap[yearKey].remaining = cap[yearKey].total - cap[yearKey].active - cap[yearKey].dead - cap[yearKey].fines;
+      cap[yearKey].remaining = roundCapValue(cap[yearKey].total - cap[yearKey].active - cap[yearKey].dead - cap[yearKey].fines);
     });
   });
 
@@ -181,7 +182,7 @@ function applyIncomingContract(cap, contract) {
 
 function refreshCapRemaining(cap) {
   ['curYear', 'year2', 'year3', 'year4'].forEach((yearKey) => {
-    cap[yearKey].remaining = cap[yearKey].total - cap[yearKey].active - cap[yearKey].dead - cap[yearKey].fines;
+    cap[yearKey].remaining = roundCapValue(cap[yearKey].total - cap[yearKey].active - cap[yearKey].dead - cap[yearKey].fines);
   });
 }
 

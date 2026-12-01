@@ -10,6 +10,7 @@ import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET, getAssetBudgetValue, getAssetKey, getDisplayDraftSlot, isDraftPickAsset } from '@/utils/draftPickTradeUtils';
 import { buildInitialParticipantsFromSharePayload, buildTradeSharePayload, createDefaultTradeParticipants, decodeTradeSharePayload, encodeTradeSharePayload, hydrateParticipantsFromSharePayload } from '@/utils/tradeShareUtils';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const DEFAULT_POSITION_FILTER = 'ALL';
@@ -1812,7 +1813,7 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
     cap.year3.fines = teamFines.year3;
     cap.year4.fines = teamFines.year4;
     ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-      cap[year].remaining = cap[year].total - cap[year].active - cap[year].dead - cap[year].fines;
+      cap[year].remaining = roundCapValue(cap[year].total - cap[year].active - cap[year].dead - cap[year].fines);
     });
     return cap;
   };
@@ -1828,7 +1829,7 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
     afterCap.year3.fines = teamFines.year3;
     afterCap.year4.fines = teamFines.year4;
     ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-      afterCap[year].remaining = afterCap[year].total - afterCap[year].active - afterCap[year].dead - afterCap[year].fines;
+      afterCap[year].remaining = roundCapValue(afterCap[year].total - afterCap[year].active - afterCap[year].dead - afterCap[year].fines);
     });
     return {
       before: {

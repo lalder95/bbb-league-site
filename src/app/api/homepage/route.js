@@ -7,6 +7,7 @@ import { getNormalizedContractsData } from '@/lib/normalized-contracts';
 import { calculateDraftOrderForLeague } from '@/utils/draftOrderCalculator';
 import { estimateDraftPositions, getTeamName as getDraftTeamName } from '@/utils/draftUtils';
 import { teamFinesListToMap } from '@/lib/team-fines';
+import { roundCapValue } from '@/lib/salary-cap-calculator';
 import {
   HOMEPAGE_PHASES,
   normalizeLeagueStatus,
@@ -16,7 +17,7 @@ import {
 export const runtime = 'nodejs';
 
 const USER_ID = '456973480269705216';
-const DEFAULT_ROOKIE_DRAFT_ROUNDS = 5;
+const DEFAULT_ROOKIE_DRAFT_ROUNDS = 7;
 
 const playerSchema = new mongoose.Schema({
   playerId: Number,
@@ -424,7 +425,7 @@ function buildCapSummary({ contracts, fines, draft }) {
     capData.year4.fines = teamFines.year4;
 
     ['curYear', 'year2', 'year3', 'year4'].forEach((yearKey) => {
-      capData[yearKey].remaining = capData[yearKey].total - capData[yearKey].active - capData[yearKey].dead - capData[yearKey].fines;
+      capData[yearKey].remaining = roundCapValue(capData[yearKey].total - capData[yearKey].active - capData[yearKey].dead - capData[yearKey].fines);
     });
   });
 
@@ -681,7 +682,7 @@ async function buildRookieObligations({ leagueId, rosters, users, standingsRows,
   const resolvedDraftOrderResult = draftOrderResult || fallbackDraftOrderResult;
 
   const activeDraft = (Array.isArray(drafts) ? drafts : []).find((draft) => String(draft?.status || '').toLowerCase() !== 'complete');
-  const rounds = toNumber(activeDraft?.settings?.rounds || activeDraft?.rounds || DEFAULT_ROOKIE_DRAFT_ROUNDS, DEFAULT_ROOKIE_DRAFT_ROUNDS);
+  const rounds = Math.max(toNumber(activeDraft?.settings?.rounds || activeDraft?.rounds || DEFAULT_ROOKIE_DRAFT_ROUNDS, DEFAULT_ROOKIE_DRAFT_ROUNDS), DEFAULT_ROOKIE_DRAFT_ROUNDS);
   const draftOrder = (resolvedDraftOrderResult?.draft_order || []).map((entry) => ({
     slot: Number(entry.slot),
     rosterId: Number(entry.original_roster_id || entry.roster_id),
