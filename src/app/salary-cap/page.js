@@ -209,6 +209,7 @@ export default function SalaryCap() {
   const [modalInfo, setModalInfo] = useState(null);
   const [timelineModalInfo, setTimelineModalInfo] = useState(null);
   const [includeRookieObligations, setIncludeRookieObligations] = useState(false);
+  const [showContractCounts, setShowContractCounts] = useState(false);
 
   useEffect(() => {
     function handleResize() {
@@ -652,6 +653,48 @@ export default function SalaryCap() {
     }, 0);
   };
 
+  const getTeamContractCount = (teamName, yearKey) => {
+    const salaryFieldMap = {
+      curYear: 'curYear',
+      year2: 'year2',
+      year3: 'year3',
+      year4: 'year4',
+    };
+    const salaryField = salaryFieldMap[yearKey];
+    const normalizedTeam = String(teamName || '').trim().toLowerCase();
+    const playerNames = new Set();
+
+    (contracts || []).forEach((contract) => {
+      const contractTeam = String(contract?.team || '').trim().toLowerCase();
+      if (contractTeam !== normalizedTeam) return;
+      if (!['Active', 'Future'].includes(contract?.status)) return;
+
+      const salary = toNumber(contract?.[salaryField]);
+      if (salary <= 0) return;
+
+      const playerName = String(contract?.playerName || '').trim();
+      if (playerName) playerNames.add(playerName.toLowerCase());
+    });
+
+    return playerNames.size;
+  };
+
+  const getTeamDraftPickCount = (teamName, yearKey) => {
+    if (!includeRookieObligations) return 0;
+
+    const teamPicks = getTeamDraftPicks(teamName);
+    if (!Array.isArray(teamPicks) || teamPicks.length === 0) return 0;
+
+    const capYear = getCapYearForYearKey(yearKey, contractYearOverride, leagueSeason);
+    return teamPicks.reduce((count, pick) => (
+      getDraftPickYearAmount(pick, capYear) > 0 ? count + 1 : count
+    ), 0);
+  };
+
+  const getTeamContractAndPickCount = (teamName, yearKey) => (
+    getTeamContractCount(teamName, yearKey) + getTeamDraftPickCount(teamName, yearKey)
+  );
+
   const handleSort = (key) => {
     setSortConfig({
       key,
@@ -676,7 +719,20 @@ export default function SalaryCap() {
 
   const displayTeams = useMemo(() => {
     return teams.map((team) => {
-      if (!includeRookieObligations) return team;
+      const playerAndPickCounts = YEAR_KEYS.reduce((counts, yearKey) => {
+        counts[yearKey] = getTeamContractAndPickCount(team.team, yearKey);
+        return counts;
+      }, {});
+
+      if (!includeRookieObligations) {
+        return {
+          ...team,
+          curYear: { ...team.curYear, contractCount: playerAndPickCounts.curYear },
+          year2: { ...team.year2, contractCount: playerAndPickCounts.year2 },
+          year3: { ...team.year3, contractCount: playerAndPickCounts.year3 },
+          year4: { ...team.year4, contractCount: playerAndPickCounts.year4 },
+        };
+      }
 
       const curYearRookie = getTeamRookieObligation(team.team, 'curYear');
       const year2Rookie = getTeamRookieObligation(team.team, 'year2');
@@ -685,13 +741,13 @@ export default function SalaryCap() {
 
       return {
         ...team,
-        curYear: { ...team.curYear, rookie: curYearRookie, remaining: roundCapValue(team.curYear.remaining - curYearRookie) },
-        year2: { ...team.year2, rookie: year2Rookie, remaining: roundCapValue(team.year2.remaining - year2Rookie) },
-        year3: { ...team.year3, rookie: year3Rookie, remaining: roundCapValue(team.year3.remaining - year3Rookie) },
-        year4: { ...team.year4, rookie: year4Rookie, remaining: roundCapValue(team.year4.remaining - year4Rookie) },
+        curYear: { ...team.curYear, rookie: curYearRookie, contractCount: playerAndPickCounts.curYear, remaining: roundCapValue(team.curYear.remaining - curYearRookie) },
+        year2: { ...team.year2, rookie: year2Rookie, contractCount: playerAndPickCounts.year2, remaining: roundCapValue(team.year2.remaining - year2Rookie) },
+        year3: { ...team.year3, rookie: year3Rookie, contractCount: playerAndPickCounts.year3, remaining: roundCapValue(team.year3.remaining - year3Rookie) },
+        year4: { ...team.year4, rookie: year4Rookie, contractCount: playerAndPickCounts.year4, remaining: roundCapValue(team.year4.remaining - year4Rookie) },
       };
     });
-  }, [teams, includeRookieObligations, getTeamDraftPicks, contractYearOverride, leagueSeason]);
+  }, [teams, includeRookieObligations, getTeamDraftPicks, contractYearOverride, leagueSeason, contracts]);
 
   const sortedTeams = [...displayTeams].sort((a, b) => {
     const aVal = sortConfig.key === 'team' ? a[sortConfig.key] : a[sortConfig.key].remaining;
@@ -744,21 +800,25 @@ export default function SalaryCap() {
       [`${curYearLabel} Dead Cap`]: formatNullableForCSV(teamData.curYear.dead),
       [`${curYearLabel} Fines`]: formatNullableForCSV(teamData.curYear.fines),
       [`${curYearLabel} Remaining`]: formatNullableForCSV(teamData.curYear.remaining),
+      ...(showContractCounts ? { [`${curYearLabel} Contract Count`]: formatNullableForCSV(teamData.curYear.contractCount) } : {}),
       [`${year2Label} Total Cap`]: formatNullableForCSV(teamData.year2.total),
       [`${year2Label} Active Cap`]: formatNullableForCSV(teamData.year2.active),
       [`${year2Label} Dead Cap`]: formatNullableForCSV(teamData.year2.dead),
       [`${year2Label} Fines`]: formatNullableForCSV(teamData.year2.fines),
       [`${year2Label} Remaining`]: formatNullableForCSV(teamData.year2.remaining),
+      ...(showContractCounts ? { [`${year2Label} Contract Count`]: formatNullableForCSV(teamData.year2.contractCount) } : {}),
       [`${year3Label} Total Cap`]: formatNullableForCSV(teamData.year3.total),
       [`${year3Label} Active Cap`]: formatNullableForCSV(teamData.year3.active),
       [`${year3Label} Dead Cap`]: formatNullableForCSV(teamData.year3.dead),
       [`${year3Label} Fines`]: formatNullableForCSV(teamData.year3.fines),
       [`${year3Label} Remaining`]: formatNullableForCSV(teamData.year3.remaining),
+      ...(showContractCounts ? { [`${year3Label} Contract Count`]: formatNullableForCSV(teamData.year3.contractCount) } : {}),
       [`${year4Label} Total Cap`]: formatNullableForCSV(teamData.year4.total),
       [`${year4Label} Active Cap`]: formatNullableForCSV(teamData.year4.active),
       [`${year4Label} Dead Cap`]: formatNullableForCSV(teamData.year4.dead),
       [`${year4Label} Fines`]: formatNullableForCSV(teamData.year4.fines),
       [`${year4Label} Remaining`]: formatNullableForCSV(teamData.year4.remaining),
+      ...(showContractCounts ? { [`${year4Label} Contract Count`]: formatNullableForCSV(teamData.year4.contractCount) } : {}),
     }));
 
     downloadCSV(csvRows, `bbb-salary-cap-${today}.csv`);
@@ -845,6 +905,9 @@ export default function SalaryCap() {
         onClick={onClick}
       >
         {formatCapSpace(data.remaining)}
+        {showContractCounts && (
+          <span className="ml-1.5 text-white/60">· {Number(data.contractCount) || 0}</span>
+        )}
         {showTooltip && (
           <div className={`absolute z-50 bg-gray-900 text-white p-3 rounded shadow-lg ${
             isFirstRow ? 'mt-2' : '-mt-32'
@@ -897,6 +960,13 @@ export default function SalaryCap() {
               className={`rounded-full border px-2.5 py-1 text-xs font-semibold tracking-wide transition-colors ${includeRookieObligations ? 'bg-[#FF4B1F] text-white border-[#FF4B1F] hover:bg-[#e03e0f]' : 'bg-white/5 text-white/80 border-white/10 hover:border-[#FF4B1F]/40 hover:bg-white/10'}`}
             >
               {includeRookieObligations ? 'Rookie On' : 'Rookie Off'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowContractCounts((current) => !current)}
+              className={`rounded-full border px-2.5 py-1 text-xs font-semibold tracking-wide transition-colors ${showContractCounts ? 'bg-[#FF4B1F] text-white border-[#FF4B1F] hover:bg-[#e03e0f]' : 'bg-white/5 text-white/80 border-white/10 hover:border-[#FF4B1F]/40 hover:bg-white/10'}`}
+            >
+              {showContractCounts ? 'Counts On' : 'Counts Off'}
             </button>
           </div>
           <div className="flex items-center gap-2 sm:justify-end">
