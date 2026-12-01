@@ -7,6 +7,9 @@ import PlayerProfileCard from './my-team/components/PlayerProfileCard';
 import EscapeKeyListener from './player-contracts/EscapeKeyListener';
 import SwipeDownListener from './player-contracts/SwipeDownListener';
 import BankerFeed from '@/components/BankerFeed';
+import PlayoffPicture from '@/components/PlayoffPicture';
+import ImplicationBadge from '@/components/ImplicationBadge';
+import { buildPlayoffPicture, buildMatchupImplications } from '@/utils/playoffPicture';
 import {
   HOMEPAGE_PHASE_OPTIONS,
   HOMEPAGE_PHASES,
@@ -94,6 +97,7 @@ export default function Home() {
   const [bracketMatchupsLoading, setBracketMatchupsLoading] = useState(false);
   const [leagueUsers, setLeagueUsers] = useState([]);
   const [leagueRosters, setLeagueRosters] = useState([]);
+  const [regularSeasonMatchups, setRegularSeasonMatchups] = useState({}); // week -> raw Sleeper matchups
   const [homepagePhaseData, setHomepagePhaseData] = useState(null);
   const [homepagePhaseError, setHomepagePhaseError] = useState('');
   const [homepagePhaseLoading, setHomepagePhaseLoading] = useState(false);
@@ -986,6 +990,54 @@ export default function Home() {
   const activeMatchupWeek = Number(selectedWeek ?? currentWeek);
   const shouldShowBankerFeed = activePhase ? phaseShowsBankerFeed(activePhase) : false;
   const shouldShowStandings = activePhase === HOMEPAGE_PHASES.IN_SEASON;
+  const regularSeasonPlayoffStart = Number(leagueData?.settings?.playoff_week_start);
+
+  useEffect(() => {
+    if (!shouldShowStandings || !leagueId) return undefined;
+    if (!Number.isFinite(regularSeasonPlayoffStart) || regularSeasonPlayoffStart <= 1) return undefined;
+
+    let cancelled = false;
+    const weeks = Array.from({ length: regularSeasonPlayoffStart - 1 }, (_, i) => i + 1);
+
+    Promise.all(
+      weeks.map(async (week) => {
+        try {
+          const res = await fetch(`https://api.sleeper.app/v1/league/${leagueId}/matchups/${week}`);
+          if (!res.ok) return [week, []];
+          const data = await res.json();
+          return [week, Array.isArray(data) ? data : []];
+        } catch {
+          return [week, []];
+        }
+      })
+    ).then((entries) => {
+      if (!cancelled) setRegularSeasonMatchups(Object.fromEntries(entries));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldShowStandings, leagueId, regularSeasonPlayoffStart]);
+
+  const playoffPicture = useMemo(() => {
+    const teams = Object.values(standings?.divisions || {}).flat();
+    if (teams.length === 0 || Object.keys(regularSeasonMatchups).length === 0) return null;
+    return buildPlayoffPicture({
+      teams,
+      matchupsByWeek: regularSeasonMatchups,
+      playoffWeekStart: regularSeasonPlayoffStart,
+    });
+  }, [standings, regularSeasonMatchups, regularSeasonPlayoffStart]);
+
+  const matchupImplications = useMemo(() => {
+    const teams = Object.values(standings?.divisions || {}).flat();
+    if (teams.length === 0 || Object.keys(regularSeasonMatchups).length === 0) return null;
+    return buildMatchupImplications({
+      teams,
+      matchupsByWeek: regularSeasonMatchups,
+      playoffWeekStart: regularSeasonPlayoffStart,
+    });
+  }, [standings, regularSeasonMatchups, regularSeasonPlayoffStart]);
   const mainPanelTitle = activePhase === HOMEPAGE_PHASES.IN_SEASON
     ? (currentWeek ? `Week ${currentWeek} Matchups` : 'Current Matchups')
     : phaseMeta.title;
@@ -1147,6 +1199,9 @@ export default function Home() {
             }
             const id = matchup[0]?.matchup_id || index;
             const expanded = expandedMatchups[id];
+            const showImplications = matchupImplications && matchupImplications.week === activeMatchupWeek;
+            const leftBadge = showImplications ? matchupImplications.byRosterId.get(Number(matchup[0]?.roster_id)) : null;
+            const rightBadge = showImplications ? matchupImplications.byRosterId.get(Number(matchup[1]?.roster_id)) : null;
 
             return (
               <div
@@ -1183,6 +1238,11 @@ export default function Home() {
                     <div className={`mt-2 font-extrabold text-2xl text-white text-center w-full ${winnerIdx === 0 ? 'text-[#FF4B1F]' : ''}`}>
                       {typeof matchup[0].points === 'number' ? matchup[0].points.toFixed(2) : '--'}
                     </div>
+                    {showImplications && (
+                      <div className="mt-2 min-h-[1.5rem] flex items-center justify-center">
+                        <ImplicationBadge badge={leftBadge} />
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-col items-center justify-center min-w-[60px]">
                     <div className="rounded-full bg-[#FF4B1F] text-black font-bold w-10 h-10 flex items-center justify-center text-lg shadow-md mb-2">
@@ -1228,6 +1288,11 @@ export default function Home() {
                     <div className={`mt-2 font-extrabold text-2xl text-white text-center w-full ${winnerIdx === 1 ? 'text-[#FF4B1F]' : ''}`}>
                       {typeof matchup[1].points === 'number' ? matchup[1].points.toFixed(2) : '--'}
                     </div>
+                    {showImplications && (
+                      <div className="mt-2 min-h-[1.5rem] flex items-center justify-center">
+                        <ImplicationBadge badge={rightBadge} />
+                      </div>
+                    )}
                   </div>
                 </div>
                 {expanded && (
@@ -1688,6 +1753,7 @@ const ESPN_WEEK_HUB = (typeof window !== 'undefined'
               <div className="bg-black/30 rounded-lg border border-white/10 p-4 md:p-6">
                 <h2 className={`${isMobile ? 'text-lg' : 'text-xl'} font-bold mb-4 md:mb-6 text-[#FF4B1F]`}>League Standings</h2>
                 <StandingsSection standingsData={standings} />
+                <PlayoffPicture picture={playoffPicture} />
               </div>
             )}
           </div>
