@@ -60,7 +60,7 @@ export default function MyTeamLayout({ children }) {
       </div>
 
       {/* Page Content */}
-      <div className="max-w-7xl mx-auto p-6">{children}</div>
+      <div className="max-w-7xl mx-auto p-3 sm:p-6">{children}</div>
     </main>
   );
 }
