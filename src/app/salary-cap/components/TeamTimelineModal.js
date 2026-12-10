@@ -1,6 +1,7 @@
 'use client';
 
 const DEFAULT_YEAR_KEYS = ['curYear', 'year2', 'year3', 'year4'];
+const ACCELERATION_COLOR = '#22d3ee';
 
 function formatValue(formatCapSpace, value) {
   if (typeof formatCapSpace === 'function') {
@@ -102,6 +103,7 @@ export default function TeamTimelineModal({
   yearLabels = [],
   positionGroups = [],
   draftPickRows = [],
+  accelerationRows = [],
   colorMap = {},
   onClose,
 }) {
@@ -113,6 +115,7 @@ export default function TeamTimelineModal({
       .filter((group) => group.key !== 'Other' || (group.rows || []).length > 0)
       .map((group) => ({ key: group.key, label: group.label, color: group.color || colorMap[group.key] })),
     { key: 'Draft Pick', label: 'Draft Pick', color: colorMap['Draft Pick'] || '#fbbf24' },
+    ...(accelerationRows.length > 0 ? [{ key: 'DCA', label: 'Dead Cap Acceleration', color: ACCELERATION_COLOR }] : []),
   ];
 
   return (
@@ -177,6 +180,16 @@ export default function TeamTimelineModal({
                   emptyLabel="No rookie pick obligations currently tracked for this team."
                   isDraftPick
                 />
+
+                {accelerationRows.length > 0 && (
+                  <SectionBlock
+                    title="Dead Cap Acceleration"
+                    color={ACCELERATION_COLOR}
+                    rows={accelerationRows}
+                    yearKeys={yearKeys}
+                    emptyLabel="No dead cap acceleration elections."
+                  />
+                )}
               </div>
             </div>
           </div>

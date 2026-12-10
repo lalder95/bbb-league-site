@@ -85,7 +85,7 @@ export default function ImplicationBadge({ badge }) {
       {open && (
         <span
           role="tooltip"
-          className="fixed z-[100] w-52 -translate-x-1/2 rounded-md border border-white/20 bg-black/95 p-2 text-xs normal-case font-normal tracking-normal text-white/90 shadow-lg whitespace-normal"
+          className="fixed z-[100] w-52 max-h-48 -translate-x-1/2 overflow-y-auto rounded-md border border-white/20 bg-black/95 p-2 text-xs normal-case font-normal tracking-normal text-white/90 shadow-lg whitespace-pre-line"
           style={{ left: `${tooltipPosition.left}px`, top: `${tooltipPosition.top}px`, maxWidth: 'calc(100vw - 32px)' }}
         >
           {badge.tooltip}

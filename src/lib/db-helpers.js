@@ -1299,3 +1299,112 @@ export async function setCachedWeekProjections(season, week, players) {
     return { success: false, error: error.message };
   }
 }
+
+// ─── Dead Cap Acceleration ───────────────────────────────────────────────
+
+async function getDeadCapAccelerationsCollection() {
+  const db = await getDatabase();
+  const collection = db.collection('deadCapAccelerations');
+  await collection.createIndex(
+    { team: 1, electionSeason: 1, targetSeason: 1 },
+    { unique: true, name: 'team_election_target_unique' }
+  );
+  await collection.createIndex({ team: 1, status: 1 }, { name: 'team_status' });
+  return collection;
+}
+
+export async function getDeadCapAccelerations({ team } = {}) {
+  try {
+    const col = await getDeadCapAccelerationsCollection();
+    const query = team ? { team: { $regex: `^${String(team).replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}$`, $options: 'i' } } : {};
+    const rows = await col.find(query).sort({ team: 1, electionSeason: 1, targetSeason: 1 }).toArray();
+    return { success: true, rows };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function upsertDeadCapAcceleration({
+  team,
+  electionSeason,
+  targetSeason,
+  targetOffset,
+  eligibleAmount,
+  acceleratedAmount,
+  penaltyAmount,
+  debitSeason,
+  creditSeason,
+  status = 'active',
+  updatedBy,
+}) {
+  try {
+    const col = await getDeadCapAccelerationsCollection();
+    const now = new Date();
+    const query = { team: String(team).trim(), electionSeason: Number(electionSeason), targetSeason: Number(targetSeason) };
+    const existing = await col.findOne(query);
+
+    const updateDoc = {
+      team: String(team).trim(),
+      electionSeason: Number(electionSeason),
+      targetSeason: Number(targetSeason),
+      targetOffset: Number(targetOffset),
+      eligibleAmount: Number(eligibleAmount) || 0,
+      acceleratedAmount: Number(acceleratedAmount) || 0,
+      penaltyAmount: Number(penaltyAmount) || 0,
+      debitSeason: Number(debitSeason),
+      creditSeason: Number(creditSeason),
+      status,
+      updatedAt: now,
+      updatedBy: String(updatedBy || '').trim() || null,
+    };
+
+    await col.updateOne(
+      query,
+      {
+        $set: updateDoc,
+        $setOnInsert: { createdAt: now, createdBy: String(updatedBy || '').trim() || null },
+      },
+      { upsert: true }
+    );
+
+    const db = await getDatabase();
+    await db.collection('deadCapAccelerationHistory').insertOne({
+      ...updateDoc,
+      previousAcceleratedAmount: Number(existing?.acceleratedAmount) || 0,
+      changedAt: now,
+      changedBy: String(updatedBy || '').trim() || null,
+    });
+
+    const row = await col.findOne(query);
+    return { success: true, row };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function deleteDeadCapAcceleration({ team, electionSeason, targetSeason, updatedBy }) {
+  try {
+    const col = await getDeadCapAccelerationsCollection();
+    const query = {
+      team: String(team).trim(),
+      electionSeason: Number(electionSeason),
+      targetSeason: Number(targetSeason),
+    };
+    const existing = await col.findOne(query);
+    if (!existing) return { success: true, deletedCount: 0 };
+
+    await col.deleteOne(query);
+    const db = await getDatabase();
+    await db.collection('deadCapAccelerationHistory').insertOne({
+      ...existing,
+      status: 'deleted',
+      acceleratedAmount: 0,
+      penaltyAmount: 0,
+      changedAt: new Date(),
+      changedBy: String(updatedBy || '').trim() || null,
+    });
+    return { success: true, deletedCount: 1 };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}

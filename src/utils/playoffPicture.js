@@ -321,12 +321,23 @@ export function buildMatchupImplications({ teams, matchupsByWeek, playoffWeekSta
   }
 
   const base = teams.map(teamScore);
-  const total = 2 ** gameCount;
+  const getOutcome = (mask, gameIndex) => {
+    const place = 3 ** gameIndex;
+    return Math.floor(mask / place) % 3;
+  };
+
+  const total = 3 ** gameCount;
   const outcomes = new Array(total);
   for (let mask = 0; mask < total; mask += 1) {
     const baseScores = base.slice();
     weekGames.forEach(([a, b], g) => {
-      baseScores[(mask >> g) & 1 ? a : b] += 1;
+      const result = getOutcome(mask, g);
+      if (result === 1) baseScores[a] += 1;
+      else if (result === 0) baseScores[b] += 1;
+      else {
+        baseScores[a] += 0.5;
+        baseScores[b] += 0.5;
+      }
     });
     outcomes[mask] = analyzeClinching({
       teams,
@@ -339,44 +350,116 @@ export function buildMatchupImplications({ teams, matchupsByWeek, playoffWeekSta
 
   const name = (index) => teams[index].teamName;
   const byRosterId = new Map();
+  const getOutcomeAt = (mask, gameIndex) => {
+    const place = 3 ** gameIndex;
+    return Math.floor(mask / place) % 3;
+  };
 
   weekGames.forEach(([ia, ib], g) => {
     [ia, ib].forEach((t, side) => {
-      const winBit = side === 0 ? 1 : 0;
-      const otherMasks = [];
-      for (let m = 0; m < total; m += 1) if (!((m >> g) & 1)) otherMasks.push(m);
-
       for (const spec of BADGE_TYPES) {
-        let matters = false;
-        const winning = [];
-        otherMasks.forEach((m) => {
-          const winOk = outcomes[m | (winBit << g)][spec.flag][t];
-          const lossOk = outcomes[m | ((1 - winBit) << g)][spec.flag][t];
-          if (winOk && !lossOk) matters = true;
-          if (winOk) winning.push(m);
-        });
-        if (!matters) continue;
+        const outcomeDescriptions = [];
+        let hasConditionalScenario = false;
 
-        const conditional = winning.length < otherMasks.length;
-        let tooltip = `A win ${spec.phrase}.`;
-        if (conditional) {
-          const requirements = [];
+        const ownOutcomes = [
+          { label: 'win', code: side === 0 ? 1 : 0 },
+          { label: 'tie', code: 2 },
+          { label: 'loss', code: side === 0 ? 0 : 1 },
+        ];
+
+        ownOutcomes.forEach((ownOutcome) => {
+          const successfulMasks = [];
+          let ownMaskCount = 0;
+
+          for (let mask = 0; mask < total; mask += 1) {
+            if (getOutcomeAt(mask, g) !== ownOutcome.code) continue;
+            ownMaskCount += 1;
+            if (outcomes[mask][spec.flag][t]) successfulMasks.push(mask);
+          }
+
+          if (successfulMasks.length === 0) return;
+
+          const guaranteed = successfulMasks.length === ownMaskCount;
+          if (!guaranteed) hasConditionalScenario = true;
+
+          if (guaranteed) {
+            outcomeDescriptions.push(`A ${ownOutcome.label} ${spec.phrase}.`);
+            return;
+          }
+
+          const fixedRequirements = [];
+          const variableMatchups = [];
+
           weekGames.forEach(([a, b], j) => {
             if (j === g) return;
-            if (winning.every((m) => (m >> j) & 1)) requirements.push(`${name(a)} beats ${name(b)}`);
-            else if (winning.every((m) => !((m >> j) & 1))) requirements.push(`${name(b)} beats ${name(a)}`);
-          });
-          const isConjunction = winning.length === 2 ** (gameCount - 1 - requirements.length);
-          tooltip =
-            requirements.length > 0 && isConjunction
-              ? `A win ${spec.phrase} only if ${requirements.join(' and ')}.`
-              : `A win ${spec.phrase} based on the outcomes of multiple other matchups: ${weekGames
-                .filter((game, j) => j !== g)
-                .map(([a, b]) => `${name(a)} vs ${name(b)}`)
-                .join(", ")}.`;
-        }
 
-        byRosterId.set(teams[t].rosterId, { type: spec.type, label: spec.label, conditional, tooltip });
+            const relevantResults = new Set(successfulMasks.map((mask) => getOutcomeAt(mask, j)));
+            let changesResult = false;
+
+            for (const mask of successfulMasks) {
+              const place = 3 ** j;
+              const current = getOutcomeAt(mask, j);
+              for (const alternate of [0, 1, 2]) {
+                if (alternate === current) continue;
+                const alternateMask = mask + (alternate - current) * place;
+                if (!outcomes[alternateMask]) continue;
+                if (outcomes[mask][spec.flag][t] !== outcomes[alternateMask][spec.flag][t]) {
+                  changesResult = true;
+                  break;
+                }
+              }
+              if (changesResult) break;
+            }
+
+            if (!changesResult) return;
+
+            if (relevantResults.size === 1) {
+              const result = Array.from(relevantResults)[0];
+              if (result === 1) fixedRequirements.push(`${name(a)} beats ${name(b)}`);
+              else if (result === 0) fixedRequirements.push(`${name(b)} beats ${name(a)}`);
+              else fixedRequirements.push(`${name(a)} ties ${name(b)}`);
+            } else {
+              variableMatchups.push({ j, a, b });
+            }
+          });
+
+          const scenarios = [];
+          successfulMasks.forEach((mask) => {
+            const variableRequirements = variableMatchups.map(({ j, a, b }) => {
+              const result = getOutcomeAt(mask, j);
+              if (result === 1) return `${name(a)} beats ${name(b)}`;
+              if (result === 0) return `${name(b)} beats ${name(a)}`;
+              return `${name(a)} ties ${name(b)}`;
+            });
+            const allRequirements = [...fixedRequirements, ...variableRequirements];
+            if (allRequirements.length === 0) return;
+
+            const scenario = allRequirements.join(' and ');
+            if (!scenarios.includes(scenario)) scenarios.push(scenario);
+          });
+
+          if (scenarios.length === 0) {
+            outcomeDescriptions.push(`A ${ownOutcome.label} ${spec.phrase}.`);
+          } else if (scenarios.length === 1) {
+            outcomeDescriptions.push(`A ${ownOutcome.label} ${spec.phrase} if ${scenarios[0]}.`);
+          } else {
+            const shownScenarios = scenarios.slice(0, 8);
+            const extraCount = scenarios.length - shownScenarios.length;
+            outcomeDescriptions.push(
+              `A ${ownOutcome.label} ${spec.phrase} in one of these scenarios:\n${shownScenarios.map((scenario) => `• ${scenario}`).join('\n')}${extraCount > 0 ? `\n• ${extraCount} additional outcome combination${extraCount === 1 ? '' : 's'}` : ''}`
+            );
+          }
+        });
+
+        if (outcomeDescriptions.length === 0) continue;
+
+        let tooltip = outcomeDescriptions.join('\n\n');
+        byRosterId.set(teams[t].rosterId, {
+          type: spec.type,
+          label: spec.label,
+          conditional: hasConditionalScenario,
+          tooltip,
+        });
         break;
       }
     });

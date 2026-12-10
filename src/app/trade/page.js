@@ -1,5 +1,6 @@
 'use client';
 import React, { useMemo, useState, useEffect } from 'react';
+import Papa from 'papaparse';
 import TradeSummary from './TradeSummary';
 import PlayerProfileCard from '../my-team/components/PlayerProfileCard';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -10,7 +11,7 @@ import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { createDraftPickAsset, DEFAULT_FUTURE_PICK_BUCKET, getAssetBudgetValue, getAssetKey, getDisplayDraftSlot, isDraftPickAsset } from '@/utils/draftPickTradeUtils';
 import { buildInitialParticipantsFromSharePayload, buildTradeSharePayload, createDefaultTradeParticipants, decodeTradeSharePayload, encodeTradeSharePayload, hydrateParticipantsFromSharePayload } from '@/utils/tradeShareUtils';
 import { teamFinesListToMap } from '@/lib/team-fines';
-import { roundCapValue } from '@/lib/salary-cap-calculator';
+import { mapDeadCapAccelerationsToModifiers, roundCapValue } from '@/lib/salary-cap-calculator';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const DEFAULT_POSITION_FILTER = 'ALL';
@@ -1018,7 +1019,7 @@ function CapSpaceImpactSection({ impact, currentSeason }) {
             currentDelta > 0.049
               ? 'border-cyan-400/20 bg-cyan-400/10 text-cyan-300'
               : currentDelta < -0.049
-                ? 'border-rose-400/20 bg-rose-400/10 text-rose-300'
+                ? 'border-red-400/20 bg-red-400/10 text-red-300'
                 : 'border-white/10 bg-white/[0.04] text-white/50'
           }`}>
             Year 1 {formatCapDelta(currentDelta)}
@@ -1120,7 +1121,9 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
   const { data: session } = useSession();
   const sharedPayload = useMemo(() => decodeTradeSharePayload(shareToken), [shareToken]);
   const [contracts, setContracts] = useState([]);
-  const [fines, setFines] = useState({});
+  const [teamFinesList, setTeamFinesList] = useState([]);
+  const [deadCapAccelerations, setDeadCapAccelerations] = useState([]);
+  const [deadCapBaseSeason, setDeadCapBaseSeason] = useState(null);
   const [loading, setLoading] = useState(true);
   // Multi-team participants: {id, team, searchTerm, selectedPlayers:[{...player, toTeam?:string}]}
   const [participants, setParticipants] = useState(() => (
@@ -1155,6 +1158,11 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
   const [importToast, setImportToast] = useState(null);
   const [hydratedShareToken, setHydratedShareToken] = useState('');
   const capDisplaySeason = Number.isFinite(contractYearOverride) ? contractYearOverride : currentSeason;
+  // Same fines base year as the Salary Cap page: contract-year override, else the league season.
+  const fines = useMemo(
+    () => teamFinesListToMap(teamFinesList, capDisplaySeason || new Date().getFullYear()),
+    [teamFinesList, capDisplaySeason],
+  );
 
   useEffect(() => {
     if (!importToast) return undefined;
@@ -1264,8 +1272,8 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
   useEffect(() => {
     async function fetchData() {
       try {
-        // Fetch contracts data
-        const contractsResponse = await fetch('https://raw.githubusercontent.com/lalder95/AGS_Data/main/CSV/BBB_Contracts.csv');
+        // Fetch contracts data (normalized so ownership and dead cap match the Salary Cap page)
+        const contractsResponse = await fetch('/api/contracts/normalized', { cache: 'no-store' });
         const contractsText = await contractsResponse.text();
 
         // Fetch fines data
@@ -1273,39 +1281,49 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
         if (!finesResponse.ok) throw new Error('Failed to fetch team fines');
         const finesJson = await finesResponse.json();
 
-        // Parse contracts
-        const contractRows = contractsText.split('\n');
-        const parsedContracts = contractRows.slice(1)
-          .filter(row => row.trim())
+        // Fetch dead cap acceleration data
+        const accelerationResponse = await fetch('/api/dead-cap-acceleration', { cache: 'no-store' });
+        const accelerationJson = accelerationResponse.ok ? await accelerationResponse.json() : { accelerations: [], electionSeason: null };
+        setDeadCapAccelerations(Array.isArray(accelerationJson?.accelerations) ? accelerationJson.accelerations : []);
+        setDeadCapBaseSeason(Number(accelerationJson?.electionSeason) || null);
+
+        // Parse contracts by column name
+        const parsedCsv = Papa.parse(contractsText, {
+          header: true,
+          skipEmptyLines: true,
+          transformHeader: (header) => String(header || '').trim(),
+        });
+        const parsedContracts = (Array.isArray(parsedCsv.data) ? parsedCsv.data : [])
           .map((row, index) => {
-            const values = row.split(',');
-            const status = values[14];
+            const status = String(row?.Status || '').trim();
+            const toNum = (value) => parseFloat(String(value ?? '').replace(/[$,]/g, '').trim()) || 0;
             return {
               // stable unique key per CSV row
-              uniqueKey: `${values[0]}-${values[5]}-${values[2]}-${values[14]}-${index}`,
-              id: values[0],
-              playerName: values[1],
-              contractType: values[2],
-              team: values[33],
+              uniqueKey: `${row?.['Player ID']}-${row?.['Contract Final Year']}-${row?.['Contract Type']}-${status}-${index}`,
+              id: String(row?.['Player ID'] || '').trim(),
+              playerName: String(row?.['Player Name'] || '').trim(),
+              contractType: String(row?.['Contract Type'] || '').trim(),
+              team: String(row?.TeamDisplayName || '').trim(),
               status,
               isActive: status === 'Active',
-              curYear: parseFloat(values[15]) || 0,
-              year2: parseFloat(values[16]) || 0,
-              year3: parseFloat(values[17]) || 0,
-              year4: parseFloat(values[18]) || 0,
-              deadCurYear: parseFloat(values[24]) || 0,
-              deadYear2: parseFloat(values[25]) || 0,
-              deadYear3: parseFloat(values[26]) || 0,
-              deadYear4: parseFloat(values[27]) || 0,
-              position: values[21],
-              nflTeam: values[22],
-              contractFinalYear: values[5],
-              age: values[32],
-              ktcValue: values[34],
-              rfaEligible: values[37],
-              franchiseTagEligible: values[38],
+              curYear: toNum(row?.['Relative Year 1 Salary']),
+              year2: toNum(row?.['Relative Year 2 Salary']),
+              year3: toNum(row?.['Relative Year 3 Salary']),
+              year4: toNum(row?.['Relative Year 4 Salary']),
+              deadCurYear: toNum(row?.['Relative Year 1 Dead']),
+              deadYear2: toNum(row?.['Relative Year 2 Dead']),
+              deadYear3: toNum(row?.['Relative Year 3 Dead']),
+              deadYear4: toNum(row?.['Relative Year 4 Dead']),
+              position: String(row?.Position || '').trim(),
+              nflTeam: String(row?.['NFL Team'] || '').trim(),
+              contractFinalYear: String(row?.['Contract Final Year'] || '').trim(),
+              age: String(row?.Age || '').trim(),
+              ktcValue: String(row?.['Current KTC Value'] || '').trim(),
+              rfaEligible: String(row?.['Will Be RFA?'] || '').trim(),
+              franchiseTagEligible: String(row?.['Franchise Tag Eligible?'] || '').trim(),
             };
-          });
+          })
+          .filter((contract) => contract.playerName && contract.team);
       setContracts(parsedContracts);
       // Compute KTC-per-dollar ratio using global totals across Active contracts
       try {
@@ -1355,9 +1373,8 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
         setRatioDebug({ totalActiveSalary: 0, totalActiveKtc: 0, activeCount: 0, sample: [] });
       }
 
-      // Parse fines
-        const finesObj = teamFinesListToMap(finesJson?.teamFines);
-      setFines(finesObj);
+      // Fines are mapped to cap years in a memo once the base season is known
+      setTeamFinesList(Array.isArray(finesJson?.teamFines) ? finesJson.teamFines : []);
 
       // Only show active players for selection, but aggregate active + future contracts per player
       setPlayers(buildPlayerAssetsFromContracts(parsedContracts));
@@ -1781,6 +1798,16 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
     cap.year4.active += Number(asset?.year4) || 0;
   };
 
+  // Single rounding step, identical to the Salary Cap page.
+  const recomputeRemaining = (cap) => {
+    ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
+      const y = cap[year];
+      y.remaining = roundCapValue(
+        y.total - y.active - y.dead - y.fines - (y.deadCapAccelerationDebit || 0) + (y.deadCapAccelerationCredit || 0)
+      );
+    });
+  };
+
   const calculateTeamCapSpace = (teamName, excludeAssets = []) => {
     const excludedContractKeys = new Set(
       (excludeAssets || []).flatMap((asset) => (
@@ -1812,9 +1839,14 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
     cap.year2.fines = teamFines.year2;
     cap.year3.fines = teamFines.year3;
     cap.year4.fines = teamFines.year4;
+    const accelerationModifiers = mapDeadCapAccelerationsToModifiers({ records: deadCapAccelerations, teamName, baseSeason: deadCapBaseSeason || capDisplaySeason });
     ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-      cap[year].remaining = roundCapValue(cap[year].total - cap[year].active - cap[year].dead - cap[year].fines);
+      const modifier = accelerationModifiers[year] || {};
+      cap[year].deadCapAccelerationDebit = Number(modifier.deadCapAccelerationDebit) || 0;
+      cap[year].deadCapAccelerationCredit = Number(modifier.deadCapAccelerationCredit) || 0;
+      cap[year].deadCapAccelerationPenalty = Number(modifier.deadCapAccelerationPenalty) || 0;
     });
+    recomputeRemaining(cap);
     return cap;
   };
 
@@ -1823,14 +1855,7 @@ export function TradePage({ shareMode = false, shareToken = '' }) {
     const before = calculateTeamCapSpace(teamName);
     const afterCap = calculateTeamCapSpace(teamName, outgoingPlayers);
     incomingPlayers.forEach((asset) => addAssetCapHit(afterCap, asset));
-    const teamFines = fines[teamName] || { curYear: 0, year2: 0, year3: 0, year4: 0 };
-    afterCap.curYear.fines = teamFines.curYear;
-    afterCap.year2.fines = teamFines.year2;
-    afterCap.year3.fines = teamFines.year3;
-    afterCap.year4.fines = teamFines.year4;
-    ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-      afterCap[year].remaining = roundCapValue(afterCap[year].total - afterCap[year].active - afterCap[year].dead - afterCap[year].fines);
-    });
+    recomputeRemaining(afterCap);
     return {
       before: {
         curYear: before.curYear,

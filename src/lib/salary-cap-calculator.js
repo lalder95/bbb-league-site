@@ -21,7 +21,18 @@ function toNumber(value) {
 }
 
 function createCapYear() {
-  return { total: SALARY_CAP, active: 0, dead: 0, fines: 0, rookie: 0, remaining: SALARY_CAP };
+  return {
+    total: SALARY_CAP,
+    active: 0,
+    dead: 0,
+    fines: 0,
+    rookie: 0,
+    deadCapAccelerationDebit: 0,
+    deadCapAccelerationCredit: 0,
+    deadCapAccelerationPenalty: 0,
+    deadCapAccelerationPrincipal: 0,
+    remaining: SALARY_CAP,
+  };
 }
 
 export function createEmptyCap() {
@@ -74,6 +85,7 @@ export function calculateTeamCapSnapshot({
   rookiePicks = [],
   baseSeason,
   includeRookieObligations = false,
+  deadCapModifiers = null,
 }) {
   const cap = createEmptyCap();
   const normalizedTeam = String(teamName || '').trim();
@@ -105,7 +117,7 @@ export function calculateTeamCapSnapshot({
       - cap[yearKey].rookie);
   });
 
-  return cap;
+  return deadCapModifiers ? applyDeadCapAccelerationModifiers(cap, deadCapModifiers) : cap;
 }
 
 export function createRookiePickObligation({ season, round, pickPosition }) {
@@ -113,4 +125,81 @@ export function createRookiePickObligation({ season, round, pickPosition }) {
     season: Number(season),
     salary: getRookieSalary(Number(round), Number(pickPosition)),
   };
+}
+
+export function roundAccelerationValue(value) {
+  return Math.round((Number(value) || 0) * 10) / 10 + 0;
+}
+
+// 10% early-payoff fee per target-year election, never less than $0.1.
+export function getAccelerationFee(incrementAmount) {
+  const increment = roundAccelerationValue(incrementAmount);
+  if (increment <= 0) return 0;
+  return Math.max(0.1, roundAccelerationValue(increment * 0.1));
+}
+
+export function getDeadCapAccelerationLimit(targetOffset, deadCapAmount) {
+  const offset = Number(targetOffset);
+  const deadCap = roundAccelerationValue(deadCapAmount);
+  const percentByOffset = { 1: 0.5, 2: 0.75, 3: 1 };
+  const percent = percentByOffset[offset];
+  if (!percent) return 0;
+  return roundAccelerationValue(deadCap * percent);
+}
+
+export function mapDeadCapAccelerationsToModifiers({
+  records = [],
+  teamName,
+  baseSeason,
+}) {
+  const normalizedTeam = String(teamName || '').trim().toLowerCase();
+  const baseYear = Number(baseSeason);
+  const modifiers = createEmptyCap();
+
+  if (!normalizedTeam || !Number.isFinite(baseYear)) return modifiers;
+
+  (Array.isArray(records) ? records : [])
+    .filter((record) => String(record?.team || '').trim().toLowerCase() === normalizedTeam)
+    .filter((record) => String(record?.status || 'active').toLowerCase() === 'active')
+    .forEach((record) => {
+      const debitSeason = Number(record.debitSeason);
+      const creditSeason = Number(record.creditSeason);
+      const principal = roundAccelerationValue(record.acceleratedAmount);
+      const penalty = roundAccelerationValue(record.penaltyAmount);
+
+      const debitOffset = debitSeason - baseYear;
+      const creditOffset = creditSeason - baseYear;
+      const debitKey = CAP_YEAR_KEYS[debitOffset];
+      const creditKey = CAP_YEAR_KEYS[creditOffset];
+
+      if (debitKey) {
+        modifiers[debitKey].deadCapAccelerationDebit = roundAccelerationValue(modifiers[debitKey].deadCapAccelerationDebit + principal + penalty);
+        modifiers[debitKey].deadCapAccelerationPenalty = roundAccelerationValue(modifiers[debitKey].deadCapAccelerationPenalty + penalty);
+        modifiers[debitKey].deadCapAccelerationPrincipal = roundAccelerationValue(modifiers[debitKey].deadCapAccelerationPrincipal + principal);
+      }
+      if (creditKey) {
+        modifiers[creditKey].deadCapAccelerationCredit = roundAccelerationValue(modifiers[creditKey].deadCapAccelerationCredit + principal);
+      }
+    });
+
+  return modifiers;
+}
+
+export function applyDeadCapAccelerationModifiers(cap, modifiers) {
+  const adjusted = { ...cap };
+  CAP_YEAR_KEYS.forEach((yearKey) => {
+    const source = modifiers?.[yearKey] || {};
+    const debit = roundAccelerationValue(source.deadCapAccelerationDebit);
+    const credit = roundAccelerationValue(source.deadCapAccelerationCredit);
+    const baseYear = cap?.[yearKey] || {};
+    adjusted[yearKey] = {
+      ...baseYear,
+      deadCapAccelerationDebit: debit,
+      deadCapAccelerationCredit: credit,
+      deadCapAccelerationPenalty: roundAccelerationValue(source.deadCapAccelerationPenalty),
+      deadCapAccelerationPrincipal: roundAccelerationValue(source.deadCapAccelerationPrincipal),
+      remaining: roundCapValue(roundAccelerationValue((baseYear.remaining ?? (baseYear.total - baseYear.active - baseYear.dead - baseYear.fines - (baseYear.rookie || 0))) - debit + credit)),
+    };
+  });
+  return adjusted;
 }

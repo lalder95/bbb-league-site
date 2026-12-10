@@ -152,6 +152,7 @@ export default function Navigation() {
         { href: '/my-team/badges', label: 'Badges' },
         { href: '/my-team/contract-management', label: 'Contract Management' },
         { href: '/my-team/notes-and-lists', label: 'Notes & Lists' },
+        { href: '/my-team/dead-cap', label: 'Dead Cap' },
       ]
     },
     {

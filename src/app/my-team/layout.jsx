@@ -11,6 +11,7 @@ const tabs = [
   { href: '/my-team/assistant-gm', label: 'Assistant GM' },
   { href: '/my-team/badges', label: 'Badges' },
   { href: '/my-team/contract-management', label: 'Contract Management' },
+  { href: '/my-team/dead-cap', label: 'Dead Cap' },
 ];
 
 export default function MyTeamLayout({ children }) {

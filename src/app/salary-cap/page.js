@@ -5,7 +5,7 @@ import { estimateDraftPositions, getTeamName } from '@/utils/draftUtils';
 import { downloadCSV, formatNullableForCSV } from '../../utils/csvUtils';
 import TeamTimelineModal from './components/TeamTimelineModal';
 import { teamFinesListToMap } from '@/lib/team-fines';
-import { roundCapValue } from '@/lib/salary-cap-calculator';
+import { mapDeadCapAccelerationsToModifiers, roundCapValue } from '@/lib/salary-cap-calculator';
 
 const USER_ID = '456973480269705216'; // Your Sleeper user ID
 const YEAR_KEYS = ['curYear', 'year2', 'year3', 'year4'];
@@ -89,7 +89,7 @@ function getDraftPickYearAmountForYearKey(pick, yearKey, contractYearOverride, l
   return getDraftPickYearAmount(pick, getCapYearForYearKey(yearKey, contractYearOverride, leagueSeason));
 }
 
-function buildTeamTimelineData({ teamName, contracts, rookiePicks, yearLabels, contractYearOverride, leagueSeason }) {
+function buildTeamTimelineData({ teamName, contracts, rookiePicks, yearLabels, contractYearOverride, leagueSeason, accelerationModifiers }) {
   const byGroup = POSITION_ORDER.reduce((acc, position) => {
     acc[position] = [];
     return acc;
@@ -182,11 +182,22 @@ function buildTeamTimelineData({ teamName, contracts, rookiePicks, yearLabels, c
       Number(left.round) - Number(right.round)
     ) || String(left.pickNumber || '').localeCompare(String(right.pickNumber || '')));
 
+  // Acceleration is its own pool against the cap, never folded into contract or dead cap rows.
+  const sumAcceleration = (field) => YEAR_KEYS.reduce((acc, yearKey) => {
+    acc[yearKey] = Number(accelerationModifiers?.[yearKey]?.[field]) || 0;
+    return acc;
+  }, {});
+  const accelerationRows = [
+    { playerName: 'Early payoff debit (principal + 10% fee)', position: 'DCA', status: 'debit', yearAmounts: sumAcceleration('deadCapAccelerationDebit') },
+    { playerName: 'Dead cap credit (principal paid early)', position: 'DCA', status: 'credit', yearAmounts: sumAcceleration('deadCapAccelerationCredit') },
+  ].filter((row) => YEAR_KEYS.some((yearKey) => row.yearAmounts[yearKey] > 0));
+
   return {
     teamName,
     yearLabels,
     positionGroups,
     draftPickRows,
+    accelerationRows,
   };
 }
 
@@ -210,6 +221,8 @@ export default function SalaryCap() {
   const [timelineModalInfo, setTimelineModalInfo] = useState(null);
   const [includeRookieObligations, setIncludeRookieObligations] = useState(false);
   const [showContractCounts, setShowContractCounts] = useState(false);
+  const [accelerationRecords, setAccelerationRecords] = useState([]);
+  const [accelerationBaseSeason, setAccelerationBaseSeason] = useState(null);
 
   useEffect(() => {
     function handleResize() {
@@ -470,7 +483,12 @@ export default function SalaryCap() {
         const finesResponse = await fetch('/api/team-fines', { cache: 'no-store' });
         if (!finesResponse.ok) throw new Error('Failed to fetch team fines');
         const finesJson = await finesResponse.json();
-        
+
+        const accelerationResponse = await fetch('/api/dead-cap-acceleration', { cache: 'no-store' });
+        const accelerationJson = accelerationResponse.ok ? await accelerationResponse.json() : { accelerations: [] };
+        setAccelerationRecords(Array.isArray(accelerationJson?.accelerations) ? accelerationJson.accelerations : []);
+        setAccelerationBaseSeason(Number(accelerationJson?.electionSeason) || null);
+
         const parsedCsv = Papa.parse(contractsText, {
           header: true,
           skipEmptyLines: true,
@@ -554,12 +572,26 @@ export default function SalaryCap() {
           capData.year3.fines = teamFines.year3;
           capData.year4.fines = teamFines.year4;
           
-          // Calculate remaining for each year
+          // Calculate remaining for each year, including dead cap acceleration modifiers
+          const baseSeason = accelerationJson?.electionSeason || contractYearOverride || leagueSeason || new Date().getFullYear();
+          const accelerationModifiers = mapDeadCapAccelerationsToModifiers({
+            records: accelerationJson?.accelerations || [],
+            teamName,
+            baseSeason,
+          });
           ['curYear', 'year2', 'year3', 'year4'].forEach(year => {
-            capData[year].remaining = roundCapValue(capData[year].total - 
-              capData[year].active - 
-              capData[year].dead - 
-              capData[year].fines);
+            const modifier = accelerationModifiers[year] || {};
+            const debit = Number(modifier.deadCapAccelerationDebit) || 0;
+            const credit = Number(modifier.deadCapAccelerationCredit) || 0;
+            capData[year].deadCapAccelerationDebit = debit;
+            capData[year].deadCapAccelerationCredit = credit;
+            capData[year].deadCapAccelerationPenalty = Number(modifier.deadCapAccelerationPenalty) || 0;
+            capData[year].remaining = roundCapValue(capData[year].total -
+              capData[year].active -
+              capData[year].dead -
+              capData[year].fines -
+              debit +
+              credit);
           });
         });
 
@@ -702,6 +734,12 @@ export default function SalaryCap() {
     });
   };
 
+  const getTeamAccelerationModifiers = (teamName) => mapDeadCapAccelerationsToModifiers({
+    records: accelerationRecords,
+    teamName,
+    baseSeason: accelerationBaseSeason || contractYearOverride || leagueSeason || new Date().getFullYear(),
+  });
+
   const openTeamTimelineModal = (teamName) => {
     const yearLabels = YEAR_KEYS.map((yearKey) => getCapYearLabel(yearKey));
     const rookiePicks = getTeamDraftPicks(teamName);
@@ -712,6 +750,7 @@ export default function SalaryCap() {
       yearLabels,
       contractYearOverride,
       leagueSeason,
+      accelerationModifiers: getTeamAccelerationModifiers(teamName),
     }));
   };
 
@@ -799,24 +838,32 @@ export default function SalaryCap() {
       [`${curYearLabel} Active Cap`]: formatNullableForCSV(teamData.curYear.active),
       [`${curYearLabel} Dead Cap`]: formatNullableForCSV(teamData.curYear.dead),
       [`${curYearLabel} Fines`]: formatNullableForCSV(teamData.curYear.fines),
+      [`${curYearLabel} Acceleration Debit`]: formatNullableForCSV(teamData.curYear.deadCapAccelerationDebit ?? 0),
+      [`${curYearLabel} Acceleration Credit`]: formatNullableForCSV(teamData.curYear.deadCapAccelerationCredit ?? 0),
       [`${curYearLabel} Remaining`]: formatNullableForCSV(teamData.curYear.remaining),
       ...(showContractCounts ? { [`${curYearLabel} Contract Count`]: formatNullableForCSV(teamData.curYear.contractCount) } : {}),
       [`${year2Label} Total Cap`]: formatNullableForCSV(teamData.year2.total),
       [`${year2Label} Active Cap`]: formatNullableForCSV(teamData.year2.active),
       [`${year2Label} Dead Cap`]: formatNullableForCSV(teamData.year2.dead),
       [`${year2Label} Fines`]: formatNullableForCSV(teamData.year2.fines),
+      [`${year2Label} Acceleration Debit`]: formatNullableForCSV(teamData.year2.deadCapAccelerationDebit ?? 0),
+      [`${year2Label} Acceleration Credit`]: formatNullableForCSV(teamData.year2.deadCapAccelerationCredit ?? 0),
       [`${year2Label} Remaining`]: formatNullableForCSV(teamData.year2.remaining),
       ...(showContractCounts ? { [`${year2Label} Contract Count`]: formatNullableForCSV(teamData.year2.contractCount) } : {}),
       [`${year3Label} Total Cap`]: formatNullableForCSV(teamData.year3.total),
       [`${year3Label} Active Cap`]: formatNullableForCSV(teamData.year3.active),
       [`${year3Label} Dead Cap`]: formatNullableForCSV(teamData.year3.dead),
       [`${year3Label} Fines`]: formatNullableForCSV(teamData.year3.fines),
+      [`${year3Label} Acceleration Debit`]: formatNullableForCSV(teamData.year3.deadCapAccelerationDebit ?? 0),
+      [`${year3Label} Acceleration Credit`]: formatNullableForCSV(teamData.year3.deadCapAccelerationCredit ?? 0),
       [`${year3Label} Remaining`]: formatNullableForCSV(teamData.year3.remaining),
       ...(showContractCounts ? { [`${year3Label} Contract Count`]: formatNullableForCSV(teamData.year3.contractCount) } : {}),
       [`${year4Label} Total Cap`]: formatNullableForCSV(teamData.year4.total),
       [`${year4Label} Active Cap`]: formatNullableForCSV(teamData.year4.active),
       [`${year4Label} Dead Cap`]: formatNullableForCSV(teamData.year4.dead),
       [`${year4Label} Fines`]: formatNullableForCSV(teamData.year4.fines),
+      [`${year4Label} Acceleration Debit`]: formatNullableForCSV(teamData.year4.deadCapAccelerationDebit ?? 0),
+      [`${year4Label} Acceleration Credit`]: formatNullableForCSV(teamData.year4.deadCapAccelerationCredit ?? 0),
       [`${year4Label} Remaining`]: formatNullableForCSV(teamData.year4.remaining),
       ...(showContractCounts ? { [`${year4Label} Contract Count`]: formatNullableForCSV(teamData.year4.contractCount) } : {}),
     }));
@@ -887,7 +934,24 @@ export default function SalaryCap() {
         Number(left.round) - Number(right.round)
       ) || String(left.pickNumber || '').localeCompare(String(right.pickNumber || '')));
 
-    setModalInfo({ team, yearKey, groups: orderedGroups, rookiePicks });
+    const normalizedTeam = String(team || '').trim().toLowerCase();
+    const accelerationEntries = (accelerationRecords || [])
+      .filter((record) => String(record?.team || '').trim().toLowerCase() === normalizedTeam)
+      .filter((record) => String(record?.status || 'active').toLowerCase() === 'active')
+      .flatMap((record) => {
+        const principal = Number(record.acceleratedAmount) || 0;
+        const penalty = Number(record.penaltyAmount) || 0;
+        const entries = [];
+        if (Number(record.debitSeason) === selectedCapYear) {
+          entries.push({ key: `debit-${record.targetSeason}`, type: 'debit', label: `Early payoff of ${record.targetSeason} dead cap`, detail: `${formatCapSpace(principal)} principal + ${formatCapSpace(penalty)} fee`, amount: principal + penalty });
+        }
+        if (Number(record.creditSeason) === selectedCapYear) {
+          entries.push({ key: `credit-${record.targetSeason}`, type: 'credit', label: `Credit from ${record.debitSeason} election`, detail: 'Principal paid early', amount: principal });
+        }
+        return entries;
+      });
+
+    setModalInfo({ team, yearKey, groups: orderedGroups, rookiePicks, accelerationEntries });
   };
 
   // Helper to close modal
@@ -896,6 +960,9 @@ export default function SalaryCap() {
   // Update CapSpaceCell to accept onClick
   const CapSpaceCell = ({ data, isFirstRow = false, onClick }) => {
     const [showTooltip, setShowTooltip] = useState(false);
+    const accelDebit = Number(data.deadCapAccelerationDebit) || 0;
+    const accelCredit = Number(data.deadCapAccelerationCredit) || 0;
+    const hasAcceleration = accelDebit > 0 || accelCredit > 0;
 
     return (
       <td 
@@ -910,7 +977,7 @@ export default function SalaryCap() {
         )}
         {showTooltip && (
           <div className={`absolute z-50 bg-gray-900 text-white p-3 rounded shadow-lg ${
-            isFirstRow ? 'mt-2' : '-mt-32'
+            isFirstRow ? 'mt-2' : hasAcceleration ? '-mt-44' : '-mt-32'
           } ml-8`}>
             <div className="text-sm">
               <div>Total Cap: {formatCapSpace(data.total)}</div>
@@ -919,6 +986,12 @@ export default function SalaryCap() {
               <div className="text-yellow-400">Fines: {formatCapSpace(data.fines)}</div>
               {includeRookieObligations && (data.rookie || 0) > 0 && (
                 <div className="text-blue-300">Rookie Cap: {formatCapSpace(data.rookie)}</div>
+              )}
+              {accelDebit > 0 && (
+                <div className="text-rose-300">Acceleration Debit: -{formatCapSpace(accelDebit)}</div>
+              )}
+              {accelCredit > 0 && (
+                <div className="text-cyan-300">Acceleration Credit: +{formatCapSpace(accelCredit)}</div>
               )}
               <div className="border-t border-gray-700 mt-1 pt-1">
                 Remaining: {formatCapSpace(data.remaining)}
@@ -1082,6 +1155,7 @@ export default function SalaryCap() {
           yearLabels={timelineModalInfo.yearLabels}
           positionGroups={timelineModalInfo.positionGroups}
           draftPickRows={timelineModalInfo.draftPickRows}
+          accelerationRows={timelineModalInfo.accelerationRows}
           colorMap={POSITION_COLOR_MAP}
           onClose={closeTeamTimelineModal}
         />
@@ -1133,6 +1207,27 @@ export default function SalaryCap() {
                   </table>
                 </div>
               ))
+            )}
+
+            {modalInfo.accelerationEntries && modalInfo.accelerationEntries.length > 0 && (
+              <div className="mt-4 border-t border-white/10 pt-4">
+                <div className="font-semibold text-lg text-white mb-1">Dead Cap Acceleration</div>
+                <table className="w-full text-sm">
+                  <tbody>
+                    {modalInfo.accelerationEntries.map((entry) => (
+                      <tr key={entry.key} className="border-b border-white/5 last:border-0">
+                        <td className="py-1.5 pr-2">
+                          <div className={entry.type === 'debit' ? 'text-rose-300' : 'text-cyan-300'}>{entry.label}</div>
+                          <div className="text-xs text-white/50">{entry.detail}</div>
+                        </td>
+                        <td className={`py-1.5 text-right font-semibold ${entry.type === 'debit' ? 'text-rose-300' : 'text-cyan-300'}`}>
+                          {entry.type === 'debit' ? '-' : '+'}{formatCapSpace(entry.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
 
             {modalInfo.rookiePicks && modalInfo.rookiePicks.length > 0 && (
