@@ -126,6 +126,28 @@ export function buildDraftOrder({ rosters, maxpfMap, winnersBracket }) {
   const sortedNonPlayoff = sortNonPlayoff(nonPlayoff).slice(0, 6);
   const nonPlayoffPicks = sortedNonPlayoff.map((r, idx) => ({ slot: idx + 1, roster_id: r.roster_id }));
 
+  // Completed placement games lock in their slots; unresolved slots fall back to regular-season rank.
+  const placementSlots = { 1: [12, 11], 3: [9, 10], 5: [7, 8] };
+  const lockedPicks = [];
+  for (const m of matches) {
+    const slots = placementSlots[Number(m?.p)];
+    if (!slots || !m.w || !m.l) continue;
+    lockedPicks.push({ slot: slots[0], roster_id: m.w }, { slot: slots[1], roster_id: m.l });
+  }
+
+  if (lockedPicks.length > 0) {
+    const takenSlots = new Set(lockedPicks.map((e) => e.slot));
+    const placedIds = new Set(lockedPicks.map((e) => e.roster_id));
+    const openSlots = [12, 11, 10, 9, 8, 7].filter((s) => !takenSlots.has(s));
+    const unplaced = rosters
+      .filter((r) => playoffRosterIds.has(r.roster_id) && !placedIds.has(r.roster_id))
+      .sort((a, b) => (b.wins || 0) - (a.wins || 0) || (b.fpts || 0) - (a.fpts || 0));
+    const fallbackPicks = unplaced
+      .slice(0, openSlots.length)
+      .map((r, idx) => ({ slot: openSlots[idx], roster_id: r.roster_id }));
+    return [...nonPlayoffPicks, ...lockedPicks, ...fallbackPicks].sort((a, b) => a.slot - b.slot);
+  }
+
   // Playoff finish order from champion to runner-up etc.
   let finishOrder = playoffFinishOrder(matches);
 

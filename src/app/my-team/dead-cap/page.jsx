@@ -226,6 +226,15 @@ export default function DeadCapAccelerationPage() {
             <div className="mt-6 flex items-start gap-3 border-t border-slate-500/70 pt-6 text-sm italic text-slate-300"><AlertTriangle size={20} className="shrink-0"/>{locked ? (payload.electionLock.reason || 'Elections are closed.') : 'Elections can be adjusted April through August.'}</div>
           </aside>
         </div>
+        {changed.length > 0 && <div className="sticky bottom-0 z-20 -mx-3 mt-5 -mb-3 flex items-center gap-3 rounded-b-2xl border-t-2 border-[#ff781b] bg-[#06161f]/95 px-3 py-3 backdrop-blur sm:-mx-6 sm:-mb-6 sm:px-6 xl:hidden">
+          <div className="min-w-0 flex-1 tabular-nums">
+            <div className="truncate text-[10px] font-bold uppercase tracking-wide text-slate-400">{year} cap charge</div>
+            <div className="text-2xl font-black italic leading-tight text-[#ff781b]">{formatMoney(debit)}</div>
+            <div className={`truncate text-[11px] ${projectedRemainingCap < 0 ? 'text-red-400' : 'text-[#65d9cf]'}`}>{formatMoney(projectedRemainingCap)} cap space after</div>
+          </div>
+          <button disabled={disabled} onClick={resetChanges} aria-label="Reset changes" className="shrink-0 rounded-xl border border-slate-500/70 p-3 text-slate-300 disabled:opacity-40"><RotateCcw size={20}/></button>
+          <button disabled={disabled} onClick={saveAll} className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-orange-300 bg-gradient-to-b from-[#ff921f] to-[#e94700] px-4 py-3 text-base font-black shadow-lg disabled:opacity-40"><Check size={20}/>{saving?'Saving…':'Apply'}</button>
+        </div>}
       </>}
     </main>
   );
